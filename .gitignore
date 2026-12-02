@@ -16,4 +16,5 @@ backend/.venv/
 .DS_Store
 *.log
 qa/ui/out/
+qa/ui/out.previous-*/
 logs/

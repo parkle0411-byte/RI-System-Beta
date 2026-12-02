@@ -61,7 +61,7 @@ SYSTEM_KEYS = {
     "productionHistory", "productionReversals", "productionExclusions", "productionPartiallyConfirmed",
     "propertyReversalHistory", "propertyEditHistory", "confirmedProductionKeys", "accountingNotifications",
     "accountingRules", "accountingLegacyMath", "premiumRounding", "premiumLedgerLayout", "propertyOriginalRules",
-    "placingRulesVersion", "personnelIdentityVersion", "personnelIdentityHistory", "cedantTermsBasis",
+    "placingRulesVersion", "propertyXolRules", "personnelIdentityVersion", "personnelIdentityHistory", "cedantTermsBasis",
     "insuredDirectoryEnabled", "endorsementSource", "endorsementRules", "constructionSelectionVersion",
     "reversalCycle", "announcedAt", "postedAt", "endorsementAnnouncedAt", "paymentScheduleReviewRequired",
     "pendingClause", "pendingReversalOffset", "twRefSource", "previousTwRefs", "clauseDetails", "autoClauses",
@@ -72,6 +72,9 @@ LABELS = {
     "basisOfValuation": "Basis of Valuation", "basisOfValuationOther": "Basis of Valuation — Other",
     "cashLossLimit": "Cash Loss Limit", "category": "Category", "cause": "Cause",
     "cglAggregateMode": "Aggregate Limit Mode", "cglAnnual": "100% Premium (annual)", "cglInformation": "CGL Information",
+    "cglXol": "CGL XOL Terms", "limitBasis": "Limit of Indemnity Basis", "underlyingBasis": "Underlying Limits Basis",
+    "propertyXolExcess": "Limit of Liability Excess of", "underlyingAmount": "Underlying Limits Amount", "underlyingRetention": "Underlying Retention Type",
+    "sublimits": "Underlying Policy Sub-Limits", "retentions": "Underlying Policy Retentions", "active": "Displayed",
     "choiceOfLaw": "Choice of Law", "classCode": "Class Code", "classOfBusiness": "Insurance Type", "claims": "Claim",
     "clauses": "Clauses", "manualClauses": "Manual Clauses", "code": "Code", "title": "Title",
     "coReinsuranceWarranty": "Co-Reinsurance Warranty", "conditions": "Conditions",
@@ -107,7 +110,7 @@ LABELS = {
     "subjectivities": "Subjectivities", "sumInsured": "Sum Insured", "taxPct": "Tax (%)", "taxesText": "Taxes",
     "territorialScope": "Territorial Scope", "type": "Type", "underlyingLimits": "Underlying Limits",
     "stpPremiumRate": "Premium Rate", "stpWebsite": "Insured’s Website", "stpTurnover": "Estimated Turnover",
-    "stpHubs": "HUB List",
+    "stpHubs": "HUB List", "equipmentCoverage": "Coverage & Sum Insured",
 }
 
 # 同一個欄位在再保人列的畫面名稱不同

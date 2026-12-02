@@ -10,8 +10,9 @@ c = Client(HTTP_HOST='localhost')
 c.force_login(get_user_model().objects.get(username='ui.sales'))
 
 
-def send(url, body):
-    return c.post(url, data=json.dumps(body), content_type='application/json')
+def send(url, body, token=None):
+    headers = {'HTTP_X_CASE_LEASE': token} if token else {}
+    return c.post(url, data=json.dumps(body), content_type='application/json', **headers)
 
 
 # 畫面建立的案件一律帶這幾個空欄位；少了它們，Announce 後存檔會被當成「改了不能改的欄位」
@@ -22,7 +23,8 @@ FORM_DEFAULTS = dict(
 
 
 def build(insured):
-    r = send('/api/cases', {'case': dict(
+    token = str(uuid.uuid4())
+    r = send('/api/cases', {'workspaceToken': token, 'case': dict(
         reinsuranceStructure='QS', ae='UI AE One', aePersonnelId=Personnel.objects.get(name='UI AE One').pk, basisOfValuation='Reinstatement Value', currency='USD', classOfBusiness='Property', classCode='PAR', newOrRenew='New',
         typePrefix='Commercial', reinsured='UI Cedant Insurance', originalInsured=insured, originalInsuredCn='畫面測試被保險人',
         policyFrom='2026-03-01', policyTo='2027-03-01', interest='Buildings', situations=[dict(address='1 UI Road', postcode='100')],
@@ -32,15 +34,17 @@ def build(insured):
         sumInsured=[dict(category='Building', amount=1000000)], lossAdvisedDate='2026-02-01', lossRecordYears=0, lossRecord=[],
         originalPremium=1000, paymentTermsDays=30, riCommPct=10, taxPct=0, **FORM_DEFAULTS)})
     assert r.status_code == 201, r.content
-    return Case.objects.get(case_uid=r.json()['case']['caseUid'])
+    return Case.objects.get(case_uid=r.json()['case']['caseUid']), token
 
 
-case = build('UI History Insured')
+case, token = build('UI History Insured')
 docs = [CaseDocument.objects.create(case=case, kind=kind, reinsurers=names, filename=f'{kind}.pdf', content_type='application/pdf', byte_size=5,
                                     sha256='0' * 64, storage_key=f'ui-history-{uuid.uuid4()}', is_selected=True, uploaded_by='seed')
         for kind, names in (('offer', []), ('signed', ['UI Re Alpha']))]
 r = send('/api/case-announce', {'caseUid': str(case.case_uid), 'rowVersion': case.row_version, 'confirmed': True,
-                                'documentIds': [str(d.pk) for d in docs]})
+                                'documentIds': [str(d.pk) for d in docs]}, token)
 assert r.status_code == 200, r.content
-build('UI History Draft')
+send('/api/workspace-lease', {'caseUid': str(case.case_uid), 'scope': 'case', 'action': 'release', 'token': token})
+draft, draft_token = build('UI History Draft')
+send('/api/workspace-lease', {'caseUid': str(draft.case_uid), 'scope': 'case', 'action': 'release', 'token': draft_token})
 print('case history seeded')

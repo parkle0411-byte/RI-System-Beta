@@ -19,7 +19,7 @@ DESCRIPTION_FIELDS = frozenset(('occupation', 'construction', 'specialAgreement'
     'constructionSelections','constructionLegacyText','constructionLegacyConfirmed','constructionSelectionVersion',
     'notices', 'coReinsuranceWarranty', 'selfInsuredRetention', 'lossPayee', 'remark', 'clauseDetails', 'clauses', 'autoClauses', 'manualClauses',
     'originalInsured', 'originalInsuredCn', 'newOrRenew', 'type', 'typePrefix', 'situations',
-    'sumInsured', 'limitOfLiability', 'aggregateLimit', 'subLimits', 'lossAdvisedDate',
+    'sumInsured', 'equipmentCoverage', 'limitOfLiability', 'propertyXolExcess', 'aggregateLimit', 'subLimits', 'lossAdvisedDate',
     'conveyance', 'voyage', 'attachmentTermination', 'geographicalScope', 'storage', 'stpPremiumRate', 'stpWebsite', 'stpTurnoverMode', 'stpTurnover', 'stpHubs',
     'lossRecordYears', 'lossRecord', 'ownerPersonnelId', 'ownerPersonnelName'))
 SERVER_FIELDS = (VERSION_KEY, 'propertyEditHistory', 'productionHistory', 'productionReversals',
@@ -31,8 +31,8 @@ def rows(value):
 
 
 def scope(p):
-    return (isinstance(p, dict) and str(p.get('reinsuranceStructure') or '').upper() == 'QS'
-            and (str(p.get('classCode') or '').upper() == 'PD' or p.get('classOfBusiness') == 'Property')
+    return (isinstance(p, dict) and (str(p.get('reinsuranceStructure') or '').upper() == 'QS' or p.get('propertyXolRules') == 'property-xol-v1' and str(p.get('reinsuranceStructure') or '').upper() == 'XOL')
+            and (str(p.get('classCode') or '').upper() == 'PD' or p.get('classOfBusiness') in ('Property', 'Electronic Equipment'))
             and not p.get('parentTwRef'))
 
 

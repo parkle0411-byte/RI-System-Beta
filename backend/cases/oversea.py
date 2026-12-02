@@ -18,6 +18,8 @@ def issues(payload, ready=False):
     klass = payload.get('classOfBusiness')
     if klass and klass not in CLASSES or ready and not klass:
         add('classOfBusiness', 'Oversea Business supports Fine Art and Terrorism only.')
+    if payload.get('newOrRenew', 'New') not in ('New', 'Renew'):
+        add('newOrRenew', 'Select New or Renew.')
     from decimal import Decimal, InvalidOperation
     for field, raw in [('originalPremium', payload.get('originalPremium')), ('premiumAdjustment', payload.get('premiumAdjustment')), *[(f'reinsurers.{i}.brokerageAmount', r.get('brokerageAmount')) for i,r in enumerate(payload.get('reinsurers') or []) if isinstance(r,dict)]]:
         if raw is None or str(raw).strip() == '':
@@ -55,15 +57,17 @@ def issues(payload, ready=False):
                 add(f'performanceInstallments.{i}.performanceMonth', 'Each installment requires a Performance Month.')
             raw = row.get('ratio')
             try:
-                ratio = float(raw)
-                if isinstance(raw,bool) or not 0 < ratio <= 100:raise ValueError()
+                ratio = Decimal(str(raw))
+                if isinstance(raw,bool) or not ratio.is_finite() or not 0 < ratio <= 100:raise ValueError()
+                if ratio != ratio.quantize(Decimal('0.00000001')):
+                    add(f'performanceInstallments.{i}.ratio', 'Installment ratios may have at most 8 decimal places.')
                 ratios.append(ratio)
-            except (TypeError,ValueError):add(f'performanceInstallments.{i}.ratio', 'Enter an installment ratio greater than 0 and at most 100%.')
+            except (TypeError,ValueError,InvalidOperation):add(f'performanceInstallments.{i}.ratio', 'Enter an installment ratio greater than 0 and at most 100%.')
             stamp = row.get('paymentBaseDate')
             try:
                 if date.fromisoformat(stamp).isoformat()!=stamp:raise ValueError()
             except (TypeError,ValueError):add(f'performanceInstallments.{i}.paymentBaseDate', 'Each installment requires an actual Receipt / Payment Date.')
-        if len(ratios)==len(rows) and abs(sum(ratios)-100)>0.000001:
+        if len(ratios)==len(rows) and sum(ratios) != 100:
             add('performanceInstallments', 'Installment ratios must total 100%.')
     if not payload.get('installmentEnabled') and not re.fullmatch(r'[0-9]{4}-(0[1-9]|1[0-2])', str(payload.get('performanceMonth', str(payload.get('receiptPaymentDate') or '')[:7]) or '')):
         add('performanceMonth', 'Performance Month is required.')
@@ -72,6 +76,23 @@ def issues(payload, ready=False):
             if not str(payload.get(key) or '').strip():add(key,label+' is required.')
         if 'premiumAdjustment' in payload and (payload['premiumAdjustment'] is None or str(payload['premiumAdjustment']).strip() == ''):
             add('premiumAdjustment', '100% Premium Adjustment is required; enter 0 if unchanged.')
+        adjustment = payload.get('premiumAdjustment')
+        try:
+            zero_adjustment = adjustment is not None and str(adjustment).strip() != '' and Decimal(str(adjustment)) == 0
+        except (InvalidOperation, ValueError):
+            zero_adjustment = False
+        if zero_adjustment:
+            if payload.get('installmentEnabled'):
+                add('premiumAdjustment', 'A premium adjustment is required for an installment endorsement.')
+            for i, row in enumerate(payload.get('reinsurers') or []):
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    brokerage = row.get('brokerageAmount')
+                    if brokerage is not None and str(brokerage).strip() and Decimal(str(brokerage)) != 0:
+                        add(f'reinsurers.{i}.brokerageAmount', 'Brokerage must be 0 when the endorsement has no premium adjustment.')
+                except (InvalidOperation, ValueError):
+                    pass
     for key, label in [('originalInsured', 'Insured (EN)'), ('originalInsuredCn', 'Insured (CN)'), ('policyFrom', 'Effective Date'), ('policyTo', 'Expiration Date'), ('ae', 'Account Executive'), ('reinsured', 'Cedant'), ('currency', 'Currency'), ('originalPremium', '100% Premium'), ('receiptPaymentDate', 'Receipt / Payment Date')]:
         if key == 'receiptPaymentDate' and payload.get('installmentEnabled'):continue
         if payload.get(key) is None or str(payload.get(key)).strip() == '':
@@ -174,8 +195,8 @@ def edit_error(case, payload, body):
                 row.pop('performanceMonth', None)
         return p
     old_facts, new_facts = without_months(old), without_months(payload)
-    fields = ('currency','classOfBusiness','classCode','reinsured','originalPremium','premiumAdjustment','reinsurers','receiptPaymentDate','ae','installmentEnabled','performanceInstallments')
-    if not any(old_facts.get(k) != new_facts.get(k) for k in fields):
+    fields = ('currency','classOfBusiness','classCode','reinsured','originalPremium','premiumAdjustment','reinsurers','receiptPaymentDate','ae','installmentEnabled','performanceInstallments','newOrRenew')
+    if not any((old_facts.get(k) or 'New') != (new_facts.get(k) or 'New') if k == 'newOrRenew' else old_facts.get(k) != new_facts.get(k) for k in fields):
         return ''
     if old.get('confirmedProductionKeys'):
         return 'Recognized Oversea Business facts are locked.'

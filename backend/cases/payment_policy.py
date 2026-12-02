@@ -49,7 +49,7 @@ def cleared_receipt(payload, row):
     return abs(row['outstanding']) < .005 and actual_cash(payload, row) and bool(row.get('manualSettlementConfirmed'))
 
 
-def payment_status(due, reminder, confirmed, outstanding, today):
+def scheduled_payment_status(due, reminder, confirmed, cash_remaining, today):
     if confirmed:
         return 'settled'
     if not due:
@@ -60,7 +60,11 @@ def payment_status(due, reminder, confirmed, outstanding, today):
         return 'due_today'
     if reminder and today >= reminder:
         return 'reminder'
-    return 'pending_confirmation' if abs(outstanding) < .005 else 'upcoming'
+    return 'upcoming' if cash_remaining else 'pending_confirmation'
+
+
+def payment_status(due, reminder, confirmed, outstanding, today):
+    return scheduled_payment_status(due, reminder, confirmed, not abs(outstanding) < .005, today)
 
 
 def apply_schedules(payload, items, now):

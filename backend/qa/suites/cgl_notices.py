@@ -17,7 +17,7 @@ def ready():
         typePrefix='Commercial General Liability',currency='USD',newOrRenew='New',ae='Notices QA AE',
         reinsured='QA Cedant',originalInsured='QA Insured',policyFrom='2026-01-01',policyTo='2027-01-01',
         interest='Liability under original policy',situations=[dict(address='First QA Road',postcode='001'),dict(address='Second QA Road',postcode='123456')],
-        limitOfLiability=1000000,underlyingLimits='USD500,000',deductibles='As original',originalConditions='As original',reinsuredRetention='Advice waived',
+        limitOfLiability=1000000,underlyingLimits='USD500,000',deductibles='As original',originalExclusions='As original',originalConditions='As original',reinsuredRetention='Advice waived',
         coverages=['Medical Payment'],lossRecordYears=5,lossAdvisedDate='2026-01-01',originalPremium=1000,paymentTermsDays=90,
         basisOfValuation='Other',basisOfValuationOther='',indemnityPeriod='Legacy 24 months',
         reinsurers=[dict(name='QA General Re',sharePct=100,premium=1000,riCommPct=5,taxPct=0,paymentTermsDays=90)],
@@ -40,6 +40,9 @@ try:
     def call(method,path,body):
         client.get('/api/auth/csrf');return getattr(client,method)(path,data=json.dumps(body),content_type='application/json',HTTP_X_CSRFTOKEN=client.cookies['csrftoken'].value)
     base=ready();base.update(ownerPersonnelId=person.pk,aePersonnelId=person.pk,ae=person.name)
+    from cases.cgl_xol import defaults
+    xol=defaults();xol['underlyingAmount']=500000;xol['retentions']['Deductible']['amount']=10000
+    base.update(cglXol=xol,expressWarranties='None',conditionsPrecedent='None',subjectivities='None')
     for structure in ['QS','XOL']:
         for wording in [None,'',' \n\t ','First notice & details\n第二行 {{TYPE}}']:
             p={**base,'reinsuranceStructure':structure,'notices':wording}
@@ -51,7 +54,7 @@ try:
     check('legacy valuation explanation retained',result['value']['basisOfValuationOther']=='Legacy replacement wording')
     check('multi-line notices retained',result['value']['notices']=='通知\nsecond')
     check('multiple principal addresses and leading zeros retained',result['value']['situations']==base['situations'])
-    for patch in [dict(classOfBusiness='Property'),dict(reinsurers=[dict(name='QA (Facility)')]),dict(reinsurers=[dict(name='Swiss Re Asia')]),dict(reinsuranceStructure='XOL',reinsurers=[dict(name='QA',foreignBroker='PWS')])]:
+    for patch in [dict(classOfBusiness='Property'),dict(reinsurers=[dict(name='QA (Facility)')]),dict(reinsurers=[dict(name='Swiss Re Asia')])]:
         issues=validate_announce_ready({**base,**patch})
         check('non-standard scope still requires Other wording '+repr(patch),any(i['field']=='basisOfValuationOther' for i in issues))
     for patch,field in [(dict(address='',postcode='123'),'.address'),(dict(address='QA road',postcode='1234567'),'.postcode'),(dict(address='QA road',postcode='12'),'.postcode'),(dict(address='QA road',postcode='A12'),'.postcode')]:

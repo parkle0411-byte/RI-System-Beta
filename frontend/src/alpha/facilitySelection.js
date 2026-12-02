@@ -42,25 +42,25 @@ const swissCglSelection = (payload, name) => String(payload?.classOfBusiness || 
   && normalizedName(name) === 'swiss re asia pte. ltd., hong kong branch (facility)'
 export function facilityStructureAllowed(payload, structure) {
   return !(Array.isArray(payload?.reinsurers) ? payload.reinsurers : []).some(row => swissCglSelection(payload, row?.name))
-    || String(structure || '').trim().toUpperCase() === 'QS'
+    || ['QS','XOL'].includes(String(structure || '').trim().toUpperCase())
 }
 export function facilitySelectionAllowed(payload, name) {
   if (String(payload?.classOfBusiness || '').toLowerCase() === 'product recall' && /\bfacility\b/i.test(name || '')) return false
   if (String(payload?.classOfBusiness || '').toLowerCase() === 'stock throughput' && /\bfacility\b/i.test(name || '')) return false
   const rule = rules.find(rule => normalizedName(rule.name) === normalizedName(name))
-  return (!rule || rule.classes.some(klass => klass.toLowerCase() === String(payload?.classOfBusiness || '').trim().toLowerCase()))
-    && (!swissCglSelection(payload, name) || String(payload?.reinsuranceStructure || '').trim().toUpperCase() === 'QS')
+  return (!rule || rule.classes.some(klass => klass.toLowerCase() === String(payload?.classOfBusiness || '').trim().toLowerCase() || klass === 'Property' && String(payload?.classOfBusiness || '').trim().toLowerCase() === 'electronic equipment'))
+    && (!swissCglSelection(payload, name) || ['QS','XOL'].includes(String(payload?.reinsuranceStructure || '').trim().toUpperCase()))
 }
 export function facilitySelectionIssues(payload) {
   return (Array.isArray(payload?.reinsurers) ? payload.reinsurers : []).flatMap((row, index) => {
     if (String(payload?.classOfBusiness || '').toLowerCase() === 'product recall' && /\bfacility\b/i.test(row?.name || '')) return [{field:`reinsurers.${index}.name`, label:`Reinsurer ${index + 1}: Facility is not available for Product Recall.`}]
     const rule = rules.find(rule => normalizedName(rule.name) === normalizedName(row?.name))
     if (String(payload?.classOfBusiness || '').toLowerCase() === 'stock throughput' && /\bfacility\b/i.test(row?.name || '') && !rule) return [{field:`reinsurers.${index}.name`, label:`Reinsurer ${index + 1}: Facility is not available for Stock Throughput.`}]
-    if (swissCglSelection(payload, row?.name) && String(payload?.reinsuranceStructure || '').trim().toUpperCase() !== 'QS') {
-      return [{ field: 'reinsuranceStructure', label: `Reinsurer ${index + 1}: Swiss Re CGL Facility is available only for Quota Share (QS).` }]
+    if (swissCglSelection(payload, row?.name) && !['QS','XOL'].includes(String(payload?.reinsuranceStructure || '').trim().toUpperCase())) {
+      return [{ field: 'reinsuranceStructure', label: `Reinsurer ${index + 1}: Swiss Re CGL Facility is available only for Quota Share or Excess of Loss.` }]
     }
     return rule && !facilitySelectionAllowed(payload, row?.name)
-      ? [{ field: `reinsurers.${index}.name`, label: `Reinsurer ${index + 1}: ${rule.label} is available only for ${rule.classes.join(' or ')}.` }]
+      ? [{ field: `reinsurers.${index}.name`, label: `Reinsurer ${index + 1}: ${rule.label} is available only for ${[...rule.classes, ...(rule.classes.includes('Property') ? ['Electronic Equipment'] : [])].join(' or ')}.` }]
       : []
   })
 }

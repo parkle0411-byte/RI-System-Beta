@@ -123,9 +123,15 @@ def _compute_inputs():
         if kind in ('premium', 'endorsement') and t.revenue_month:
             # 2026-11-15: imported and new legacy premium/endorsement rows are Production by
             # Revenue Month (historical months show them as recognized).
-            fx = rate_for(t) or {}
-            trend.append({'month': t.revenue_month, 'incomeTwd': fx.get('incomeTwd'),
-                          'className': d.get('classOfBusiness') or CLASS_NAMES.get(str(d.get('classCode') or ''), 'Property')})
+            from .production import recognized_performance
+            fx = recognized_performance(t) or {}
+            class_name = d.get('classOfBusiness') or CLASS_NAMES.get(str(d.get('classCode') or ''), 'Property')
+            trend.append({'month': t.revenue_month, 'incomeTwd': fx.get('incomeTwd'), 'className': class_name})
+            # 2026-12-02: a correction of recognized figures counts in its correction month (new minus previous).
+            for adj in d.get('productionAdjustments') or []:
+                new, old = (adj.get('new') or {}).get('incomeTwd'), (adj.get('old') or {}).get('incomeTwd')
+                if new is not None and old is not None:
+                    trend.append({'month': adj['month'], 'incomeTwd': new - old, 'className': class_name})
     outstanding = []
     _, rows = accounting_data('open')
     for row in rows:

@@ -131,8 +131,13 @@ with sync_playwright() as p:
         expect_star(page, facility, label, 'Facility Placement')
     expect_no_star(page, facility, 'Cedant Tax (%)', 'Facility Placement')
 
-    page.locator('.nav-item', has_text='FX Rates').click()
+    page.locator('.nav-item', has_text='Production Report').click()
+    page.wait_for_timeout(150)
+    pending = page.locator('.el-message-box:visible').filter(has_text='There are unsaved changes')
+    if pending.count():
+        pending.get_by_role('button', name='Discard and leave').click()
     page.wait_for_timeout(700)
+    page.get_by_role('tab', name='FX Rates', exact=True).click()
     page.get_by_role('button', name='+ Set monthly rates').click()
     fx = page.locator('.master-dialog')
     fx.wait_for()

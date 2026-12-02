@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { createIdleSession } from './sessionIdle'
+import { createIdleSession } from '@session-idle'
 import { api, ApiError, setPasswordChangeRequiredHandler, setUnauthorizedHandler, setSessionResponseHandler } from './api'
 
 // 目前登入者與權限（來源：後端 /api/app-context，格式與 Alpha 相同）。

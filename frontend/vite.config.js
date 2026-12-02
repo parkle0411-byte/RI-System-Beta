@@ -1,3 +1,4 @@
+import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
@@ -5,6 +6,11 @@ import vue from '@vitejs/plugin-vue'
 // 各頁面由 router 動態載入，各自成檔。
 export default defineConfig({
   plugins: [vue()],
+  resolve: {
+    alias: {
+      '@session-idle': fileURLToPath(new URL('../backend/ri_system/static/ri_system/session-idle.js', import.meta.url)),
+    },
+  },
   build: {
     rollupOptions: {
       output: {

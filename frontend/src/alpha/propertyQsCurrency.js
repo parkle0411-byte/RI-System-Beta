@@ -1,6 +1,6 @@
 export const propertyQsCurrencyScope = p =>
-  String(p?.classOfBusiness || '').trim().toLowerCase() === 'property' &&
-  ['QS', 'FACULTATIVE'].includes(String(p?.reinsuranceStructure || '').trim().toUpperCase())
+  ['property', 'electronic equipment'].includes(String(p?.classOfBusiness || '').trim().toLowerCase()) &&
+  (['QS', 'FACULTATIVE'].includes(String(p?.reinsuranceStructure || '').trim().toUpperCase()) || p?.propertyXolRules === 'property-xol-v1' && String(p?.reinsuranceStructure || '').trim().toUpperCase() === 'XOL')
 
 export const propertyQsCurrencyIssues = p => propertyQsCurrencyScope(p) &&
   !['TWD', 'USD'].includes(String(p?.currency || '').trim().toUpperCase())

@@ -7,7 +7,11 @@ from .property_original import POSTCODE, scope as property_scope, totals
 from .sum_insured import placement_issues
 from .stp import scope as stp_scope, issues as stp_issues
 
-GENERATED_KINDS = ("generated_cover", "generated_debit")
+GENERATED_KINDS = ("generated_cover", "generated_debit", "generated_credit", "generated_endorsement")
+
+def storage_scope(payload, kind=None):
+    from .cgl_xol import scope as cgl_xol_scope
+    return scope(payload, kind) or (cgl_xol_scope(payload) and (kind is None or kind in ('cover','debit','credit','endorsement')))
 
 
 def scope(payload, kind=None):
@@ -108,6 +112,10 @@ def readiness_issues(payload, kind, ae_email):
             for problem in stp_issues(payload):
                 add(problem["field"], "stp_fields_required", problem["label"])
             missing("originalConditions", "original_conditions_required", "Complete Original Conditions before generating a Cover Note.")
+        elif payload.get('classOfBusiness') == 'Electronic Equipment':
+            from .electronic_equipment import issues as equipment_issues
+            for problem in equipment_issues(payload):
+                add(problem['field'], 'equipment_coverage_required', problem['label'])
         else:
             sums = payload.get("sumInsured")
             sums = sums if isinstance(sums, list) else []

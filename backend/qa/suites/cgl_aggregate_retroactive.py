@@ -29,7 +29,7 @@ def check(name,ok,detail=''):
 def ready():
  return dict(coverages=['Premises-Operations Liability'],reinsuranceStructure='QS',classOfBusiness='Commercial General Liability',classCode='GL',currency='USD',newOrRenew='New',ae='CGL QA AE',
   typePrefix='Commercial General Liability',originalInsured='CGL QA Insured',reinsured='CGL QA Cedant',policyFrom='2026-01-01',policyTo='2027-01-01',
-  situations=[dict(address='QA Road',postcode='100')],interest='Liability under original policy',limitOfLiability=1000000,deductibles='As original',originalConditions='As original',
+  situations=[dict(address='QA Road',postcode='100')],interest='Liability under original policy',limitOfLiability=1000000,deductibles='As original',originalExclusions='As original',originalConditions='As original',
   reinsuredRetention='Advice waived',originalPremium=1000,paymentTermsDays=90,lossAdvisedDate='2026-01-01',lossRecordYears=5,occupation='',construction='',sumInsured=[],
   reinsurers=[dict(name='CGL QA Reinsurer',sharePct=100,premium=1000,riCommPct=10,taxPct=0,paymentTermsDays=90)],
   cglInformation=dict(policyForm='Occurrence Form',territorialLimits='Worldwide excluding USA/Canada',insuredBusiness='Manufacturing\nWholesale',insuredProducts='QA products',
@@ -54,7 +54,7 @@ try:
   client=Client(HTTP_HOST='localhost',raise_request_exception=False);client.force_login(user)
   def call(method,path,body):return getattr(client,method)(path,data=json.dumps(body),content_type='application/json')
   base=ready();base['ownerPersonnelId']=owner.pk
-  for structure in ('QS','XOL'):
+  for structure in ('QS',):
    for swiss in (False,True):
     if swiss and structure=='XOL':continue
     p=copy.deepcopy(base);p['reinsuranceStructure']=structure;p['underlyingLimits']='USD 500,000'
@@ -70,6 +70,7 @@ try:
      check(f'{structure} incomplete aggregate draft {raw!r}',not n['errors'] and draft_input.input_for(n['value'])['aggregateLimit']==raw,n)
      clean,errors=draft_input.validate(n['value']);issues=errors or validate_announce_ready(clean)
      check(f'{structure} formal blocks aggregate {raw!r}',bool(issues),issues)
+  check('XOL does not require a separate Aggregate Limit',not aggregate_issues({**base,'reinsuranceStructure':'XOL','aggregateLimit':None}))
   info={**base['cglInformation'],'policyForm':'Claims-Made Form','extendedReportingApplies':'notApplicable','retroactiveDate':'2002-09-01'}
   n=normalize_draft({**base,'cglInformation':info});check('legacy date becomes one row without required description',n['value']['cglInformation']['retroactiveDates']==[{'date':'2002-09-01','description':''}] and not information_issues(n['value']),n)
   rows=[{'date':'2018-09-01','description':'limit USD 5,000,000'},{'date':'2002-09-01','description':'limit USD 1,000,000'},{'date':'2018-03-01','description':'Usang Holding Company'},{'date':'2009-09-01','description':'limit USD 2,000,000'}]

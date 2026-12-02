@@ -10,7 +10,7 @@ from coordination.services import PRODUCTION_SOURCES, serialized
 from ri_system.authz import NoStoreMixin, RIPermission, actor_from
 from .claim_currency import CURRENCIES, valid_amount
 from .claim_loss_record import plan_snapshot_sync, retry_snapshot_sync
-from .claims_views import _real_date
+from .calendar_dates import is_calendar_date
 from .models import Case
 
 
@@ -38,6 +38,8 @@ class ClaimLossSnapshotView(NoStoreMixin, APIView):
             renewal = Case.objects.select_for_update().filter(case_uid=uid, recycled_at__isnull=True, is_archived=False).first()
             if not renewal or renewal.case_kind != 'renewal':
                 return error(404, 'snapshot_not_found', 'The renewal snapshot is unavailable.')
+            from .reference_leases import enforce_case_lease
+            enforce_case_lease(request, renewal)
             if renewal.row_version != version:
                 return error(409, 'version_conflict', 'The renewal changed. Reload before retrying.')
             if action == 'edit' and renewal.status != 'draft':
@@ -60,7 +62,7 @@ class ClaimLossSnapshotView(NoStoreMixin, APIView):
             if action == 'edit':
                 if any(key not in ('date', 'cause', 'currency', 'lossPaid') for key in updates):
                     return error(400, 'invalid_snapshot_fields', 'Select valid loss detail fields.')
-                if 'date' in updates and not _real_date(updates['date']):
+                if 'date' in updates and not is_calendar_date(updates['date']):
                     return error(400, 'invalid_date_of_loss', 'Enter a valid Date of Loss.')
                 if 'cause' in updates and (not isinstance(updates['cause'], str) or len(updates['cause']) > 1000):
                     return error(400, 'invalid_cause', 'Enter a valid loss cause.')

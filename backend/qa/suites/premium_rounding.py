@@ -56,9 +56,10 @@ class Rollback(Exception):pass
 try:
  with transaction.atomic():
   person=Personnel.objects.create(name='ROUND QA',department='admin',role_code='admin',created_by='qa',updated_by='qa')
-  factory=APIRequestFactory();view=CasesView.as_view()
+  from qa.workspace_factory import WorkspaceFactory
+  factory=APIRequestFactory();workspace=WorkspaceFactory(factory)
   def request(method,data):
-   with patch('ri_system.authz.load_principal',return_value=person),patch('ri_system.authz.is_supervisor',return_value=False):return view(getattr(factory,method)('/api/cases',data,format='json'))
+   with patch('ri_system.authz.load_principal',return_value=person),patch('ri_system.authz.is_supervisor',return_value=False):return workspace.call(CasesView,method,data,person)
   for path in ['original','reinsurer','instalment']:
    c=sample();c.pop('twRef',None)
    if path=='original':c['originalPremium']=1.5

@@ -51,13 +51,24 @@ const check = (name, ok) => { assert.ok(ok, name); passed += 1; console.log('PAS
   check('Credit: no placeholder left', !/\{\{[A-Z_]+\}\}/.test(credit.xml))
   check('Credit: footer (company details and page number) is 8 pt', credit.sizes.join() === '16' && credit.footer.includes('Taiwan.') && credit.footer.includes('PAGE'))
   check('Credit filename', D.creditFilename(refund) === 'CreditNote_QA0001-E02.docx')
-  await assert.rejects(D.generateCredit({ ...refund, currency: 'USD' }, T, 'nodebuffer'), /only for TWD/)
-  check('Credit: USD is refused', true)
+  const usdCredit = await rows(await D.generateCredit({ ...refund, currency: 'USD' }, T, 'nodebuffer'))
+  check('USD Credit: amounts use USD and no bank account', usdCredit.text.includes('NET AMOUNT DUE TO YOU USD 2,944.00') && !usdCredit.xml.includes('TPBKTWTP') && !usdCredit.xml.includes('Please arrange payment'))
+  await assert.rejects(D.generateCredit({ ...refund, currency: 'EUR' }, T, 'nodebuffer'), /only for TWD and USD/)
+  check('Credit: other currencies are refused', true)
   await assert.rejects(D.generateCredit({ ...refund, parentTwRef: '' }, T, 'nodebuffer'), /only for endorsements/)
   check('Credit: original cases are refused', true)
 
   const usd = await rows(await D.generateDebit({ ...base, currency: 'USD' }, T, 'nodebuffer'))
   check('USD Debit: endorsement title and details', usd.text.includes('DEBIT NOTE') && usd.text.some(r => r === 'DETAILS Additional Premium – Endorsement No. 1') && usd.text.includes('NET AMOUNT DUE FROM YOU USD 2,944.00'))
+
+  const installments = [
+    { paymentBaseDate: '2025-12-16', paymentTermsDays: 90, ratio: 50 },
+    { paymentBaseDate: '2026-06-16', paymentTermsDays: 90, ratio: 50 },
+  ]
+  const splitDebit = await rows(await D.generateDebit({ ...base, installmentEnabled: true, performanceInstallments: installments, propertyInstallmentNet: [0, 2944] }, T, 'nodebuffer'))
+  check('Split debit: omit a zero-net installment and show the other due date and amount', !splitDebit.text.some(r => r.includes('Instalment 1')) && splitDebit.text.some(r => r.includes('Instalment 2') && r.includes('30 August 2026') && r.includes('2,944')))
+  const splitCredit = await rows(await D.generateCredit({ ...refund, installmentEnabled: true, performanceInstallments: installments, propertyInstallmentNet: [-1000, -1944] }, T, 'nodebuffer'))
+  check('Split credit: show both installment amounts and dates without the debit lead time', splitCredit.text.some(r => r.includes('Instalment 1') && r.includes('16 March 2026') && r.includes('1,000')) && splitCredit.text.some(r => r.includes('Instalment 2') && r.includes('14 September 2026') && r.includes('1,944')))
 
   // 原單的 Debit Note 不受影響
   const original = { ...base, parentTwRef: '', twRef: 'QA0001', endorsementSeq: undefined, endoEffectiveDate: undefined }

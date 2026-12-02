@@ -35,6 +35,8 @@ DOCUMENT_KIND_CHOICES = [
     ("broker_debit", "RI Broker Debit Note"),
     ("generated_cover", "Generated Cover Note"),
     ("generated_debit", "Generated Debit Note"),
+    ("generated_credit", "Generated Credit Note"),
+    ("generated_endorsement", "Generated Endorsement"),
     ("facility_attachment", "Facility attachment"),
 ]
 
@@ -214,12 +216,13 @@ class CaseDocument(models.Model):
     case = models.ForeignKey(
         Case, on_delete=models.PROTECT, related_name="documents"
     )
-    kind = models.CharField(max_length=20, choices=DOCUMENT_KIND_CHOICES)
+    kind = models.CharField(max_length=32, choices=DOCUMENT_KIND_CHOICES)
     reinsurers = models.JSONField(default=list, blank=True)
     filename = models.CharField(max_length=255)
     content_type = models.CharField(max_length=255)
     byte_size = models.PositiveIntegerField()
     sha256 = models.CharField(max_length=64)
+    generation_signature = models.CharField(max_length=64, blank=True, default='')
     storage_key = models.CharField(max_length=255, unique=True)
     is_selected = models.BooleanField(default=True)
     uploaded_by = models.CharField(max_length=120)
@@ -360,6 +363,7 @@ class DraftRecycleBin(models.Model):
 class FinanceReconciliationBatch(models.Model):
     """Finance checked these accounts; no assertion of counterparty agreement."""
     id = models.UUIDField(primary_key=True, editable=False)
+    submission_id = models.UUIDField(null=True, blank=True, editable=False)
     status = models.CharField(max_length=12, default='active')
     review_date = models.DateField()
     currency = models.CharField(max_length=3)
@@ -381,3 +385,11 @@ class FinanceReconciliationBatch(models.Model):
     class Meta:
         db_table = 'ri_finance_reconciliation_batches'
         constraints = [models.CheckConstraint(condition=Q(status__in=['active', 'cancelled']), name='finance_review_status_valid')]
+
+
+# Register the reference-document models under the cases application.
+from .reference_models import (  # noqa: E402,F401
+    CaseWorkspaceLease, ReferenceCollection, ReferenceCollectionLease,
+    ReferenceDocument, ReferenceDocumentEvent, ReferenceDocumentVersion,
+    ReferenceLineageReview, ReferenceMissingFile, ReferenceUploadBatch, ReferenceUploadItem, ReferenceYearLink,
+)

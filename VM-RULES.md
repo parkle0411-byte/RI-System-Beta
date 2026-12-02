@@ -18,7 +18,7 @@ VM（`/opt/ri-system`）是再保部系統的**正式系統與唯一規格**。�
 | Audit 記錄 | **暫停**（業主 2026-10-05 決定，直到另行通知）。`compose.yaml` 的 `AUDIT_LOG_PAUSED=true`、`AUDIT_LOG_ENABLED=true`：`record_audit` 不寫入，業務寫入與 Entity Snapshot 照常；Audit 表的不可修改／刪除 trigger 與權限不變。暫停前的 264 筆已備份後清除（`backups/ri_system_before_audit_clear_20261005_142025.sql`）。 | 業主要求才恢復：改 `AUDIT_LOG_PAUSED=false` 並重建 backend；不補寫暫停期間事件 |
 | 寄信（Signed Slip 提醒、忘記密碼） | **關閉**（`RI_EMAIL_ENABLED` 未啟用；SMTP 依業主指示最後處理）。提醒照常產生、佔位、防重複，記為 suppressed；登入頁不顯示忘記密碼。 | 先設 `RI_EMAIL_HOST`／`PORT`／`USE_TLS`／`FROM`，再開 `RI_EMAIL_ENABLED`；信中連結用 `RI_PUBLIC_BASE_URL` |
 | 財務收付款提醒信 | **關閉**。獨立開關 `RI_PAYMENT_REMINDER_ENABLED`，同樣需要 SMTP 才實際寄出。 | 同上 |
-| Dashboard／Production 結果快取 | 開啟，保險上限 5 分鐘（`RI_RESULT_CACHE_TTL=300`，業主決定） | `RI_RESULT_CACHE=false` 關閉 |
+| Dashboard／Production 結果快取 | 開啟，保險上限 1 小時（`RI_RESULT_CACHE_TTL=3600`，2026-11-24 業主決定） | `RI_RESULT_CACHE=false` 關閉 |
 | 每件案件結果快取 | 開啟（`cases/case_result_cache.py`） | `RI_CASE_RESULT_CACHE=false` 關閉 |
 | 閒置自動登出 | 3 小時（10800 秒），提前 5 分鐘提醒（300 秒） | 見 §11 |
 | 網址 | 同事用 **http://ri-dev.tw-insure.com**（短名 `http://ri-dev`）；舊網址 `http://192.168.1.127:8080` 仍可用。Nginx 開 80 與 8080；允許的主機名在 `DJANGO_ALLOWED_HOSTS`。**目前是 HTTP**（HTTPS 暫緩），密碼與資料在區網明文傳送。 | |
@@ -54,6 +54,7 @@ VM（`/opt/ri-system`）是再保部系統的**正式系統與唯一規格**。�
 | 備份案件文件 | `docker exec ri-backend tar czf - -C /data/documents . > backups/case-documents-$(date +%Y%m%d-%H%M%S).tar.gz`（與資料庫同時備份） |
 | 清理舊備份與舊畫面測試截圖 | `scripts/backup_cleanup.sh`（預覽）／`--apply`：超過 14 天的備份、超過 7 天的 `qa/ui/out.previous-*`；每週三 06:00 自動執行（2026-11-24） |
 | 清理過期登入紀錄 | `scripts/install_session_cleanup_cron.sh`（`--remove` 移除）：每天 05:40 執行 `manage.py clearsessions`，只刪已過期的 `django_session`，紀錄在 `logs/session-cleanup.log`（2026-11-13） |
+| 參考文件保留期限 | `scripts/install_reference_retention_cron.sh`（`--remove` 移除）：每天 05:20 以維護帳號執行 `scripts/run_reference_retention.sh`；紀錄在 `logs/reference-retention.log`。可用 `manage.py purge_reference_documents`／`purge_reference_staging` 預覽，只有 `--apply` 才清除；失敗保留紀錄、下次重試。部署時已安裝排程。 |
 | 提醒排程 | `scripts/install_reminder_cron.sh`（`--remove` 移除）；手動：`manage.py run_signed_slip_reminders`／`run_payment_reminders [--today YYYY-MM-DD]`；紀錄在 `logs/reminders.log` |
 | 唯讀資料檢視 | `/admin/`（System Administrator）。新增 model 要在 `admin.py` 用 `ReadOnlyModelAdmin` 註冊 |
 | 補分期案件缺少的保費交易 | `manage.py backfill_installment_transactions [--apply]`（先 dry-run，備份後再 apply） |
@@ -107,8 +108,8 @@ VM（`/opt/ri-system`）是再保部系統的**正式系統與唯一規格**。�
 ### 4.1 結構與險種
 
 - **Insurance Type（2026-11-05）**：Case key-in 最上方原 Class 標籤改為 Insurance Type，提示文字同步調整。只是畫面名稱；沿用 classOfBusiness 資料、既有選項與排序，Account List／其他頁面的 Class 名稱維持。
-- **Class 選單固定顯示順序（2026-11-05）**：Property → Personal Accident → Commercial General Liability → Product Recall → Marine Cargo → Stock Throughput → Electronic Equipment → Jewelers Block → Fine Art → Terrorism。僅顯示目前已開放及有效的選項；QS 顯示 Property／Commercial General Liability／Product Recall／Stock Throughput，依上述順序排列；Oversea Business 顯示 Fine Art／Terrorism。未列入的新類別排在上述順序之後；Product Recall 沿用原未被案件引用的 Products Recall／PR 主檔身分並更名。
-- **Case key-in 提供 Quota Share（QS）及 Oversea Business。** QS 提供 Property／Commercial General Liability／Product Recall／Stock Throughput；Oversea Business（儲存代碼 `OVERSEA`）的 Class 僅限 Fine Art／Terrorism。後端保留既有 QS／XOL 支援，歷史 FACULTATIVE 視為 QS；不清理主檔、不轉換案件。Oversea Business 的獨立規則見 §4.8。
+- **Class 選單固定顯示順序（2026-11-05）**：Property → Personal Accident → Commercial General Liability → Product Recall → Marine Cargo → Stock Throughput → Electronic Equipment → Jewelers Block → Fine Art → Terrorism。僅顯示目前已開放及有效的選項；QS 顯示 Property／Commercial General Liability／Product Recall／Stock Throughput／Electronic Equipment，依上述順序排列；Oversea Business 顯示 Fine Art／Terrorism。未列入的新類別排在上述順序之後；Product Recall 沿用原未被案件引用的 Products Recall／PR 主檔身分並更名。
+- **Case key-in 提供 Quota Share（QS）及 Oversea Business。** QS 提供 Property／Commercial General Liability／Product Recall／Stock Throughput／Electronic Equipment；Oversea Business（儲存代碼 `OVERSEA`）的 Class 僅限 Fine Art／Terrorism。後端保留既有 QS／XOL 支援，歷史 FACULTATIVE 視為 QS；不清理主檔、不轉換案件。Oversea Business 的獨立規則見 §4.8。
 - **系統沒有 Treaty**（2026-11-02 完整移除；儲存 TREATY 被拒絕；資料庫 CHECK 只接受 FACULTATIVE／QS／XOL／OVERSEA）。
 - 新增／編輯表單最上方同一張卡片先選 **Structure 與 Class**（可任意順序）；兩項都選了才顯示其他區塊與儲存／Review。清除任一項只隱藏下方內容，已填資料保留。
 - Type 一般由「自填前綴＋結構後綴」組成：QS = Facultative Reinsurance，XOL = Excess of Loss Facultative Reinsurance（後綴鎖定，改結構才會變）；Product Recall 固定為 Product Recall Facultative Reinsurance。
@@ -145,7 +146,7 @@ VM（`/opt/ri-system`）是再保部系統的**正式系統與唯一規格**。�
 - **Loss Record**：一般及 Swiss CGL QS、Product Recall 的年數、Broker Advised Date 與明細日期／原因／金額缺漏可暫存草稿，於 Review／Announce 檢查；已輸入的無效值仍於儲存時擋下。New 可填 0 年、投保時手動明細須為空；Renew 至少 1 年。其他一般保費 Case 沿用儲存時檢查，Oversea 依 §4.8。Product Recall 手動明細金額須大於 0，Claim 自動明細與續保快照例外見 §7.3；Additional Loss Record Notes 輸入已隱藏（舊資料保留）。
 - **Performance Split**：兩方合計 100% 時 b 方 = Leg 總額 − a 方，交易合計與排程分毫不差。CGL QS：預設關閉，啟用後一位 Reinsurance Staff、一位 Other Staff，只允許 40/60 或 70/30。
 - **案件附件上限**：Property 案件 30 MiB，其他險種 10 MiB；自動生成的 Word 與 Placing Slip 上傳 30 MiB。手動附件每案最多 50 份（自動生成文件另計）。可上傳格式含 .xlsx／.xls。
-- **案件文件只有 Draft 能刪**；Announce 後刪除回 409。案件與主檔永不實體刪除（回收桶 5 年內可還原）。
+- **案件證明文件只有 Draft 能刪**；Announce 後刪除回 409。未選取且確認從未用於 Announce 的附件可經核對後移至 Reference Documents；已使用或無法確認歷史的證明不得移動，須另行上傳副本。案件與主檔永不實體刪除（回收桶 5 年內可還原）。
 
 ### 4.5 Draft 自動儲存與原始輸入
 - 適用：Property QS、CGL QS（含 Swiss CGL QS）、CGL XOL，以及所有臨分批單 Draft。Structure／Class 都選定後才啟動；系統預填不會觸發建案。
@@ -172,6 +173,7 @@ VM（`/opt/ri-system`）是再保部系統的**正式系統與唯一規格**。�
 - **Brokerage 直接是 T3 金額**，不乘保費或 Share、不從 T1−T2 推算。100% Premium × Share 僅作分攤保費資訊。TWD 為整數，其他貨幣最多兩位小數；正佣金為向所選 Broker 收款、負佣金為付款。不建 T1／T2、零額保費排程、分績或 Claim。原單與批單可各自選擇 Brokerage 分期，比例各期 >0 且總和 100%；依貨幣精度自動分攤，尾差優先調整第一期；若該期不足以吸收，依序調整後續期，避免反向金額。每期分別填實際收付款日，分別產生獨立 T3。
 - **Accounting Date＝實際收付款日期−10 個日曆天**，可跨月、跨年、閏年；實際日期原樣保留。原單 Announce 以 Policy Period 的 Effective Date 年月及 Class 代碼分配 TW Ref；實際收付款日及分期日期不影響取號；單筆 `...-R1-T3`，分期為 `...-R1-I1-T3`、`...-R1-I2-T3` 等。各期 Accounting Date 依各自實際日減 10 天；Production 依各期自己設定的 Performance Month（2026-11-13 起新案必填，既有月份保留）認列各期精確 Brokerage，關帳不重複建帳。
 - 批單沿用既有最新來源與原單鏈限制，編號接原單 `-E01`、`-E02`。原單 100% Premium、Share、Currency、Broker、Cedant 與 Policy Period 沿用來源並鎖定；另填本次 100% Premium Adjustment 與 Brokerage 增減（加收正、退還負；無變動填 0）、批單生效日、說明及實際收付款日。批單保費差額乘 Share，依分期比例及貨幣精度分攤並依各期實際月份計入 Production；零 Brokerage 仍認列非零保費。每張批單可選擇單筆或分期，每期建立獨立 T3；不改寫原單分期、收付或已認列業績。未輸入保費差額的舊批單沿用零保費認列；原單保費資訊不重複計入批單保費統計。
+- Oversea 原單可選 New 或 Renew；獨立建立的 Renew 不虛構來源。可從符合既有續保條件的案件建立關聯續保，分類固定 Renew，保留來源參照；舊案不批次重新分類。續保保費以原單保費加上各批單保費增減為基礎，沿用既有年化方式預填且可手動調整；Brokerage、實際收付款日期及 Performance Month 重新填寫。
 - 不生成任何文件（畫面隱藏，後端封鎖），Announce 前須上傳並選用國外 RI Broker 提供的 Note：Original 僅接受 Credit Note；批單可用 Debit Note 或 Credit Note，不依金額正負自動決定種類。每案／每張批單獨立附件，不能沿用原單附件；未選用、已刪或檔案本體遺失均不能 Announce。不要求一般 Offer Slip／Signed Slip。Draft 可先儲存，最終須確認 Note、Brokerage 及實際日期。
 - 更正 TW Ref. 後，既有提醒紀錄的主旨、內容及交易鍵原樣保留；系統依舊號與目前交易編號的對應延續提醒節奏，不重發或跳過既有週期。
 - T3 是獨立佣金現金帳款，不依賴不存在的 T1／T2。未結清時在 Accounting 未對帳／已對帳清單處理；部分收付仍為 Open，全額完成才移入 Brokerage，All Accounts 始終保留。每次財務登錄可用不同實際收付款日，案件／期別日期、Accounting Date 與 Production 認列月份維持原值；不因部分收付款改動。
@@ -186,6 +188,11 @@ VM（`/opt/ri-system`）是再保部系統的**正式系統與唯一規格**。�
 - 上傳或產生文件不列。**Facility 案件不提供**（業主決定先不做）。最多顯示最新 200 筆。
 - 程式：`cases/history.py`（比對）、`cases/history_views.py`（`GET /api/case-history?caseUid=`）、`components/CaseHistory.vue`。新增案件 payload 的系統維護欄位時，加到 `history.py` 的 `SYSTEM_KEYS`。測試 `case_history`、畫面專項 HI。
 
+### 4.10 案件操作權與最新條件
+- 原單、每張續保及每張批單各自一把操作鎖；具 `cases.write` 的頁面進入工作區時取得，新案首次成功儲存時取得。不同分頁即使同帳號仍互相獨立；其他人可唯讀及下載，案件寫入、流程、理賠及產生／上傳／刪除文件須持鎖，後端交易內重查。Accounting／Production 不受此鎖影響，仍以版本衝突保護。
+- 使用頁面定期續約；斷線五分鐘釋放，不提供強制接手。鎖釋放後由同仁按 Acquire control，重新載入最新資料；失鎖保留本頁輸入供複製。唯讀角色與 Account List Preview 不占鎖；離開時提醒未儲存資料並釋放，閒置登出沿用原規則。
+- Account List 的 Preview 及 Open full case 使用該年度最新 Announced／Confirmed 批單，即使尚未生效也顯示並標明批改生效日；Draft 與 Reversed 批單不作最新版本。沒有適用批單時使用該年度原單／續保；其他分頁顯示所選案件，Endorsements 可切換各版本。
+
 ## 5. Case：各險種專屬欄位
 
 > 2026-10-28 起新增的 Property／CGL QS 案件，以及從舊案建立的新續保／批單，使用規則版本 `placing-qs-20261028-v1`（伺服器配置，編輯舊案不會自動升版）。下列標示「新版」的項目只適用這個版本；舊案維持原畫面與檢查。
@@ -197,6 +204,10 @@ VM（`/opt/ri-system`）是再保部系統的**正式系統與唯一規格**。�
 - Sum Insured 與 Limit 不一致只提示，不擋 Announce（依 Word 顯示精度判斷）。
 - 新版：地址列稱 SITUATION，至少一筆，地址與 Postcode 必填；**Basis of Valuation 必填**（Other 須說明；漏填紅框）；Retention 可空（文件補標準句）；Deductibles 下新增 SIR；Reinstatement Provisions 下依序 Loss Payee、Co-Reinsurance Warranty、Notices（前三項純 Facility 隱藏，Notices 全部選填）；Aggregate Limit 0 視為未填；Sub-Limits、Exclusions、Reinstatement、Indemnity Period、Special Agreement 選填；三項聲明空白補標準 None 文字。
 - Property XOL Cover Note 不印 LOCATION 列，地址只在 SITUATION 列出。
+
+### 5.1a Electronic Equipment QS
+- Electronic Equipment 只開放 QS，其他流程及規則沿用 Property QS；Type 固定為 Electronic Equipment Facultative Reinsurance。
+- Information 不使用 Construction，原 Occupation 畫面欄位顯示為 Subject Matter Insured，文件欄位沿用原格式。Coverage & Sum Insured 固定四列，第一列使用 Subject Matter Insured 內容及保額，其餘為 Loss of External Data Storage Media、Computer Extra Expenses 與 Business Interruption Insurance，各自填寫保額及勾選 Covered。新列預設不承保；舊案額外保障資料保留。
 
 ### 5.2 一般 CGL（一般再保人；Swiss CGL QS 同樣適用）
 - **Information** 取代 Occupation & Construction、Sum Insured、Loss Record、Special Agreement（後兩項移入 Information）。Policy Form 必選（Occurrence／Claims-Made）；Claims-Made 才顯示 Retroactive Date 與 Extended Reporting Period（適用時期間必填）。Territorial／Jurisdiction Limits 必選（三項或 Other 說明）。Business、Products 必填；Website 選填不驗證；Estimated Turnover 至少一筆（區域、幣別、非負金額）；Special Agreement 必選適用與否，適用時必填內容。切換 Policy Form／適用狀態會先確認，確認後清空從屬內容。
@@ -252,6 +263,14 @@ VM（`/opt/ri-system`）是再保部系統的**正式系統與唯一規格**。�
 - Statement No. 與各再保人 Reinsurer Ref. 可在 Announced／Confirmed 後用 Edit references 更新（Case SoA 與 Accounting 都有，需 `cases.write`；`accounting.write` 不授權）；只改這兩個欄位並留 Snapshot，不重算任何帳款。
 - 案件鏈寫入先鎖根案件；並行衝突回 409。
 
+### 6.1 Reference Documents
+- **續保來源查核**：手動新增案件的 New／Renew 是業務分類，不代表曾在系統按 Renewal；無論選 New 或 Renew 都視為獨立保單，不因來源缺失列入查核，也不自動合併文件。只有由系統 Renewal 流程建立的續保才依來源連結文件或在來源不明時列入查核；原本誤列的手動案件以保留紀錄方式結案，不移動文件。
+- 所有險種／結構及 Draft、Announced、Confirmed、Reversed 的原單、續保、批單皆可使用。按系統明確 Renewal 關聯跨年度共用同一份清單；同年度原單與批單也共用，證明文件仍屬各自案件。原單 Draft 使用暫存清單，Announce 成功後提升為共用清單；續保 Draft 的文件變動立即反映其他關聯年度。無法確認來源者保留獨立清單並列待人工審核，核對受影響年度後才串接。
+- 獨立於證明文件，不影響 Review／Announce。沿用 `documents.read`／`documents.write`；無讀取權看不到清單。文件類型 Survey Report／Other（Other 必填名稱）；PDF、DOCX、XLSX、XLS、PNG、JPG、EML、MSG，單檔 30 MiB 且驗證內容。每個共用清單最多 50 份有效文件，歷史版本及已刪除者不計；手動檔名比對忽略前後空白及英文大小寫。
+- 支援批次選檔與逐檔類型；不合規檔案逐筆顯示原因，同批同名全拒絕；合規檔案數超過剩餘容量時整批不發布。上傳以逐檔暫存後提交，網路中斷可重新開啟並恢復批次，尚未傳送者須重新選檔；未完成批次保留至業務完成或放棄，已完成／放棄批次的暫存資料七天後清理，不影響已發布文件。可修改顯示名稱及類型、取代檔案並保存版本；編輯／還原名稱須保留副檔名，取代可改為另一種支援格式。
+- 刪除須填理由，所有關聯年度同步，文件與歷史版本移入已刪除文件；管理者可下載及還原，還原先檢查同名與 50 份限制。獨立記錄上傳、取代、修改、刪除及還原，不受 Audit 暫停影響。刪除滿十年清除整份檔案與紀錄；歷史版本自被取代日起滿十年清除檔案並保留版本紀錄，整份文件到期再一併清除。還原再刪除以最新刪除時間起算；期限以台北曆日計算，閏年 2 月 29 日在非閏年按 2 月 28 日到期。
+- 文件清單另有跨年度操作鎖，進 Documentation 時取得、離開時釋放，五分鐘斷線規則同案件；清單與案件鎖互不影響。開啟中的清單每五秒更新，回到頁面時立即刷新，未完成的本頁上傳輸入保留。建立 Renewal 前檢查有效檔案：遺失時仍建立並記錄共享缺失清單，可標記已處理；清單被另一頁操作時提示使用者並暫停建立。
+
 ---
 
 ## 7. 批單（Endorsement）與續保
@@ -301,6 +320,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 | 類別 | Cedant 到期 | Cedant 提醒 | 再保人到期 | 再保人提醒 |
 |---|---|---|---|---|
+| 12-02 09:15 | Production Report 整合 FX Rates 子分頁，兩處可新增月匯率；舊網址導向新位置（僅前端，無 migration） | `backups/production_fx_hub_20261202_091524/`（資料庫、原始碼） | `ri-frontend:before-production-fx-hub-20261202_091524` | 候選版 162 組 API、完整畫面回歸、四種權限與月份帶入／儲存／刷新測試通過；正式靜態檔逐檔一致；無正式資料修改 |
 | 一般 | B＋C | 到期前 15 天 | B＋R | 到期前 10 天 |
 | AUW | B＋90 | B＋75 | B 所在月底＋120 | 月底＋110 |
 | Allianz（只 Property） | B＋90 | B＋75 | B 所在月底＋90 | **往後第 3 個月月底前 10 天**（例：1 月→04/20；2 月→05/21；11 月→翌年 02/18） |
@@ -319,11 +339,11 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 ### 8.3 財會對帳與實際收付（2026-11-10 部署）
 - 操作者只有 Finance Staff、Finance Manager、System Administrator；業務與 President 保留唯讀。
 - 「已對帳」＝財會已核對內容與金額，不要求對方同時確認，也不代表已收付。T1／T2、理賠及 Oversea 現金 T3 均須先對帳；歷史已對帳／已結清資料及既有收付歷史保留，不補造銀行紀錄。
-- 同一實際對象可跨案、跨期、跨幣別對帳，同對象全部有效對帳合為一個邏輯批次，原始各次對帳事件與幣別保留。對帳日期必填，Review reference／Explanation 選填。
-- 取消對帳須填原因；可選**只取消這一筆**或**取消整批**（2026-11-19 業主決定）：Finance 的整批＝整個對象批次（原做法），單筆可取消任何人審的；Reinsurance Staff 只能取消自己審的（整批＝本人在這個對象審過的全部，其他人審的不動）。單筆取消記在該次審核紀錄（取消人、時間、原因），原始審核內容保留；一次審核的帳款全部取消時，該次審核改為已取消。要取消的帳款有有效收付或歷史抵銷時，先依原沖回限制處理；任何成員變動均須取消整批並重新對帳。
+- 同一實際對象可跨案、跨期、跨幣別對帳。每次 Mark reviewed 送出各成一批，保留原名單及各幣別。舊紀錄有原始稽核證據才能找回同次跨幣別名單，缺少證據時各筆已存紀錄分開處理。對帳日期必填，Review reference／Explanation 選填。
+- 取消對帳須填原因，可選**只取消這一筆**或**取消當次整批**。整批限同一次 Mark reviewed 送出後仍有效的交易，含當次各幣別；Finance 可取消他人審核，Reinsurance Staff 只能取消自己的。單筆取消會保存操作人、時間及原因，原始審核名單保留。若該次審核的所有交易都已取消，該次紀錄標為已取消。取消範圍內有有效收付或歷史抵銷時，視窗列出阻擋交易，須先依既有沖回流程處理。成員變動時，依原規則取消該次對帳並重新審核。
 - **審核前要先收齊對應的那筆錢（2026-11-20 業主決定，所有再保人）**：只看該再保人的份額——付再保人的保費 T2 ← 同期該份額的 Cedant T1；退給 Cedant 的退費 ← 該份額的再保人退款；付給 Cedant 的理賠 ← 同一筆理賠付款、同一再保人的理賠款**已收到一部分即可**（理賠維持分次收付，付 Cedant 仍不超過已收）。保費與退保的「收齊」＝該筆餘額為 0（含既有合法抵銷）。舊版面 Cedant T1 合併時看整期。Finance 與 Reinsurance Staff 都適用；畫面上未收齊的那筆 Mark reviewed 停用並顯示原因。付款前提不變（付再保人仍要該期全部 T1 收齊等），所以可能「已審核但還不能付」。
 - 停止一切新增抵銷／純抵銷，僅登錄實際現金收款與付款。既有抵銷繼續反映餘額與收付前置條件，保留查閱及合法整筆沖回。
-- Record Selected 可選同一實際對象的多個幣別、兩種方向，逐列 Cash Amount 預帶 Outstanding，可修改。系統按幣別與方向建立獨立收款／付款登錄，不互抵，不跨幣別加總。台幣 Cash Amount 只准整數（2026-11-14），輸入小數該列失敗並提示；外幣最多兩位。
+- Record Selected 可選同一實際對象的多個幣別、兩種方向，逐列 Receipt / Payment Amount 預帶 Outstanding，可修改。系統按幣別與方向建立獨立收款／付款登錄，不互抵，不跨幣別加總。台幣 Receipt / Payment Amount 只准整數（2026-11-14），輸入小數該列失敗並提示；外幣最多兩位。
 - 同畫面待登錄列共用實際收付款日期、Accounting Dept. Ref.／Note，參考號或說明至少一項；已完成登錄維持其原存日期與參考號，另記操作時間。
 - 合法列先保存，失敗列保留輸入及原因，只重送失敗列。0 金額列為失敗，不默默跳過或產生虛構現金。提交／列識別碼防止網路中斷或重送造成重複入帳；重試不能換成另一個對象。
 - 保費、退保費、理賠及 Oversea 現金 T3 均允許部分收付。畫面只有 Open／Settled；部分收付仍為 Open，收付足額才自動結清。
@@ -373,8 +393,9 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - Cedant 與 Reinsurer / R/I Broker 分開下拉選單，互斥選取，僅查實際帳款對象，不因同案 Cedant 而帶出再保人帳款。Leg 改 Direction（Payable／Receivable），主表 Party / Direction，移除 Reinsurer allocation。Due date 為包含當日的單一截至日，空白不限。
 - Select all／Deselect all 包含目前篩選的跨頁可選帳款，限同一實際對象、可跨幣別與收付方向；多對象時先選一筆或縮小篩選，全不選清除全部頁面的勾選。
 - Mark reviewed與Record selected彈窗逐列顯示Insured (EN)、Insured (CN)與SoA，可Remove該列，只移出本次名單，不刪帳款或更動原對帳狀態；名單清空時不可送出。
-- Record Selected 的 Direction／Outstanding 固定窄欄寬，Outstanding 靠左減少間距；Outstanding 與 Cash Amount 的幣別、金額各自同一行，完整顯示八位數台幣及千分位。
-- Record Selected 彈窗壓縮 Account、Insured EN/CN、Direction、金額、Result 與 Action 欄寬及內距；長文字換行，保留所有內容，一般桌面免橫捲，小螢幕仍可橫向捲動。TWD Cash Amount 整數不補 .00，USD 保留兩位，既有金額精度不變。
+- **對帳 Excel（2026-11-27）**：Mark reviewed 與 Record selected 彈窗內提供 Download Excel，以下載時的名單為準（含跨頁、排除 Remove）。兩者共用可對外提供的交易欄位，Direction 標示付款方，金額以正數呈現，Due Date 用實際日期或 Swiss Property 目前預估結算日，無日期留空。Mark reviewed 依幣別分列應收／應付 Outstanding 小計；Record selected 並列 Outstanding、累計已收付與同仁填寫的本次 Receipt / Payment Amount，依幣別分列本次收付款小計。
+- Record Selected 的 Direction／Outstanding 固定窄欄寬，Outstanding 靠左減少間距；Outstanding 與 Receipt / Payment Amount 的幣別、金額各自同一行，完整顯示八位數台幣及千分位。
+- Record Selected 彈窗壓縮 Account、Insured EN/CN、Direction、金額、Result 與 Action 欄寬及內距；長文字換行，保留所有內容，一般桌面免橫捲，小螢幕仍可橫向捲動。TWD Receipt / Payment Amount 整數不補 .00，USD 保留兩位，既有金額精度不變。
 - 所有新收付金額及合計以 ISO 幣別代碼顯示（例 USD 1,000.00、TWD 30,000），各幣別分列應收、應付、參考淨額；待登錄與已登錄合計分開。彈窗已完成列唯讀，失敗列可更正／移出後重試。
 - 原收付登錄歷史由帳款明細查看（History主分頁已改為Settled Transactions）。整筆登錄保留有效／已沖回狀態及實際收付款日期。分三欄：應收沖銷合計、應付沖銷合計、實收付淨額（新登錄按幣別及方向分開，淨額僅供參考；純抵銷只限既有歷史）。可查會計參考號、TW Ref、對象與日期，展開逐筆現金／抵銷、沖回與替代關係。
 - 明細 Applied amount 改 Receipt / Payment Amount；一般歷史不顯示 Swiss period，Swiss需要時列 Swiss settlement due date。T3按鈕 Brokerage settlement details。
@@ -485,7 +506,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 - **共用拖拉排序（2026-11-04）**：System Guides 與 Document Templates 各自排序；沿用 System Administrator 權限，拖拉把手或鍵盤上下鍵調整後自動保存，所有使用者與重新登入共用。順序原子寫入文件 volume 的 `system-reference/.orders/`，備份須包含文件 volume；不需 migration。並行修改以排序版本檢查拒絕覆寫；未排序的新檔列在已存順序之後，彼此依上傳時間由新到舊顯示；更名保留位置，回收筒還原保留已存排序位置。
 
-現行指南（Word）：完整 MDM 指南、完整 Schema 指南（2026-11-24 版）；Swiss Re Facility PD、Swiss Re Facility CGL、Great American Facility PD、QBE Facility PD、Allianz Facility PD（10-30 改提醒日）、Syndicate 609 AUW Facility PD 專屬規則（皆 2026-10-29 版）。舊問卷與舊版隨備份保留。
+現行指南（Word）：完整 MDM 指南、完整 Schema 指南（2026-12-01 版）；Swiss Re Facility PD、Swiss Re Facility CGL、Great American Facility PD、QBE Facility PD、Allianz Facility PD（10-30 改提醒日）、Syndicate 609 AUW Facility PD 專屬規則（皆 2026-10-29 版）。舊問卷與舊版隨備份保留。
 
 ## 15. 效能設定與量測（1 萬件壓測資料）
 
@@ -520,8 +541,8 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 - 分頁名稱及內容介面使用英文，主分頁固定 `Legacy Data (Old Register)`；原始中文資料不翻譯。
 - 一般業務、會計、General Manager、President、System Administrator 及新增主管唯讀角色可查閱；Case Viewer 不授權讀舊帳。
-- 歷史交易保持唯讀；依 §17.2 開放新增批單／理賠及其 Accounting 寫入。歷史更正、作廢與撤回 HTTP 寫入仍不開放；匯入自 2026-11-11 起由系統管理員在網頁進行（§17.1）。
-- 已對帳或有收付歷史等受保護交易的業務金額更正留待下一階段（尚未開放）。
+- 依 §17.2 開放新增批單／理賠及其 Accounting 寫入；已確認的舊交易（含匯入）可依 §17.3 有條件更正（2026-12-02）。作廢與撤回 HTTP 寫入仍不開放；匯入自 2026-11-11 起由系統管理員在網頁進行（§17.1）。
+- 已對帳或有收付歷史等已收付或審核中帳款的金額不能直接更正（§17.3，改用批單）。
 - 新舊資料用獨立的來源欄區分，不更動既有 premium／claim 分類。
 - **Insured 主檔**：匯入與確認新交易時，依中文名以與 Case 相同規則比對（含 / 組合與曾用名），沒有才新建，並標為正式、連結到該交易（`insuredMasterId`）；中文名空白不建。
 - `ri_runtime` 對 `ri_legacy_transactions` 為 SELECT／INSERT／UPDATE／DELETE（DELETE 由 trigger `ri_legacy_transactions_runtime_delete` 限制：只能刪草稿、非匯入、沒有編號、從未確認過的列；維護帳號不受此 trigger 限制）；號碼計數及原因表為 SELECT／INSERT／UPDATE，永無 DELETE；`ri_legacy_import_batches` 為 SELECT／INSERT／UPDATE（2026-11-11 起網頁匯入，仍無 DELETE）；獨立 `ri_legacy_audit` 僅 SELECT／INSERT，永久不可 UPDATE／DELETE。全系統 Audit 暫停與 SMTP 關閉設定維持。
@@ -535,7 +556,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - 欄位：Reinsurer's Ref. No.＝Reinsurer Ref.；Effective Date 顯示在 Accounting「Transaction / SoA / TW Ref」日期位置（理賠用 DOL），與新系統邏輯相同；Revenue Month＝Production 月份（2026-11-15 起：保費列與批單列依此月份列入 Production；起始月 2026-11 以前視為已認列的歷史月份，理賠不列入）；Cedant／Reinsurer Receipt／Payment No.＝Accounting Dept. Ref.；New / Renew＝新案／續保；Installment No.＝分期（顯示，不改交易編號）；Issue Date 不匯入；未使用欄位保留在原始資料。
 - 欄位對應（續）：Description = 英文被保險人；Cedant's Policy No. = Statement No.；Bkg. (in TWD) 是整筆，Re Dept. Bkg. (in TWD) 是 AE，差額歸 Sub AE。分績保留原金額，不重算。原幣金額、台幣金額、匯率及原始 Excel 保留。
 - 收付：Cedant Receipt No／Cedant Payment No 有填＝Cedant 方已收付；Reinsurer Receipt No／Reinsurer Payment No. 有填＝再保人方已收付（理賠方向相反）。已收付方建立收付登錄（Accounting Dept. Ref.＝該編號；保費列日期＝Receive Date／Pay Date，理賠列＝Closed Month 月底），標示 Settled before import，不可沖回。全部已收付的列為歷史已對帳／結清；仍有未收付方的列成為可追蹤帳款，已收付方視為匯入前已對帳，未收付方依新系統各再保人規則計算到期日（理賠以 Issue Date of Claim 為理賠建立日，到期日＝其後 15 天、提醒日提前 7 天，與新案相同；未收付理賠缺 Issue Date of Claim 時預覽警告、不能匯入），走一般對帳與收付流程。
-- 匯入列不建立 Case、不能退回草稿或編輯業務資料；保費列與批單列依 Revenue Month 列入 Production 與 Dashboard（2026-11-15，見 §9 起始月）。
+- 匯入列不建立 Case、不能退回草稿；業務資料依 §17.3 更正；保費列與批單列依 Revenue Month 列入 Production 與 Dashboard（2026-11-15，見 §9 起始月）。
 - Accounting 對象名稱（2026-11-13 業主決定）：任何名稱結尾帶「(Facility)」者在 Accounting 一律顯示不含「(Facility)」的名稱（歷史列、未結清列與新案相同，同一公司只有一個對象名稱）；舊資料本身仍保留完整名稱與 Facility／一般付款規則的區分。
 - 從匯入列新增批單／理賠時沿用來源險種（GL 匯入列新增的仍為 CGL；2026-11-11 修正）。
 - R/I Comm. %／Tax %（2026-11-11）：匯入時由 Register 公式「Our Share Premium × 固定比率」讀出（只辨識公式文字，不執行）；直接填數值者以金額 ÷ 承接保費換算；比率 × 承接保費與金額不符或公式無法辨識時預覽警告、不能匯入。理賠不存比率。Legacy 明細顯示；從匯入列新增批單時預帶來源比率（可修改）。舊交易金額仍以 Excel 為準。
@@ -567,7 +588,16 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 **金額與收付**
 - **金額**：TWD 只准整數、其他幣別最多兩位小數，不自動取整（100% Premium、Brokerage、理賠金額）。Installment No.、Statement No.、Reinsurer's Ref. No. 帶入來源可改。
-- 新交易確認後接到既有 Accounting 對帳、原幣收付、部分賠款、同對象跨幣別、兩方向分開實際收付、部分收付及整批沖回；停止新增抵銷，保留歷史抵銷。匯入時已結清的歷史維持已對帳／已結清，不補造銀行或覆核事件；仍不提供歷史更正、作廢或撤回寫入。
+- 新交易確認後接到既有 Accounting 對帳、原幣收付、部分賠款、同對象跨幣別、兩方向分開實際收付、部分收付及整批沖回；停止新增抵銷，保留歷史抵銷。匯入時已結清的歷史維持已對帳／已結清，不補造銀行或覆核事件；已確認交易的更正見 §17.3；仍不提供作廢或撤回寫入。
+
+### 17.3 已確認舊交易的有條件更正（2026-12-02 業主決定）
+
+- **誰**：業務、General Manager、System Administrator；已確認（confirmed）的舊交易，含 Register 匯入列、歷史列與網頁新增確認的批單／理賠。草稿照 §17.2 編輯。Legacy 明細 **Correct Details** 對話框；**原因必填**（最多 500 字）；同時有人改過時拒絕（版本檢查）。Legacy 操作紀錄 `fields_corrected` 留每個欄位的前後值，History 的 Changes 欄顯示。Original Excel Data 永不更動；到期日沿用原到期日。
+- **非金額欄位**（已結清列也可改）：Statement No.、Reinsurer Ref.、Insured EN／CN（CN 會重新連結 Insured 主檔）、New / Renew、Installment No.、Remark、Note for Bkg.；理賠另有 DOL、Loss No.、Cause of Loss、Note for Claim。Old Reference、幣別、Cedant、再保人、Revenue Month、期間等不在可改範圍。
+- **金額**：保費／批單列 100% Premium、Share、R/I Comm. %、Tax %、Brokerage；理賠列 Claim。只重算受影響的值（承接保費＝100% Premium × Share，佣金與稅依比率，Cedant 淨額＝承接保費 − 佣金 − 稅，付再保人＝Cedant 淨額 − Brokerage；台幣取整數），沒改的 Register 金額不動。**已收付的一方不能改金額**：會改變的那一方帳款有收付登錄（含匯入時已收付）或整筆已結清（歷史列）時拒絕，改用批單；在有效審核批次中時拒絕，須先取消整批。未結清的帳款依新金額重算 Accounting。
+- **AE／Sub AE**：可改 AE、Sub AE 與分配比例（100，或有 Sub AE 時 40／70）；新選的人須在職，AE 與 Sub AE 不能同一人。
+- **Production 業績**：Revenue Month 是歷史月份（2026-10 以前）或已關帳時，比照新系統 §8.4a「沖回再列在更正當月」：原認列業績保留（`productionBase`），在更正當月（第一個未關帳月）列「Fac correction N (reversal)」負數與「Fac correction N」新數，用原匯率；同一未關帳月份再更正只覆蓋新數，改回原值則兩列都不出現；Dashboard 趨勢在更正月加差額。Revenue Month 尚未關帳時直接改（有匯率快照者用原匯率重算快照）。
+- 測試 `legacy_field_corrections`、`legacy_readonly`、畫面階段 L。
 
 ---
 
@@ -575,6 +605,26 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 | 日期 | 項目 | 備份 | 回復映像標籤 | 驗證摘要 |
 |---|---|---|---|---|
+| 12-02 14:42 | 舊資料：已確認交易可有條件更正（非金額欄位、金額、AE／Sub AE；已收付方不能改金額；已認列月份的業績沖回再列在更正當月；前後端，無 migration；回復：`~/RI System/legacy-edit-fields-work/rollback.sh 20261202_144252`） | `backups/legacy_corrections_20261202_144252/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-legacy-corrections-20261202_144252`／`ri-frontend:before-legacy-corrections-20261202_144252` | 候選映像完整隔離 API 163 組 0 失敗（新測試 legacy_field_corrections 56 項；新測試在舊程式上失敗）、完整畫面回歸 684 項通過（含階段 L Correct Details）；部署不改資料 |
+| 12-02 12:53 | 修正 Word 產生結構及 15 份 System Guides 的開啟相容性；原已保存案件文件不修改（無 migration） | `backups/word_integrity_20261202_125256/`（資料庫、原始碼） | `ri-backend:before-word-integrity-20261202_125256`／`ri-frontend:before-word-integrity-20261202_125256` | 候選映像完整隔離 API 162／162 組、完整畫面回歸通過；70 份樣本及 15 份指南 Open XML 檢查通過，使用者 Word 實測；正式 18 檔逐一核對、首頁及系統檢查通過 |
+| 12-01 16:42 | 理賠操作移至 useCaseClaims；Electronic Equipment 固定 Type 與保障檢查共用（只換前端，無 migration；回復：`backups/case_claims_equipment_cleanup_20261201_164222/rollback.sh`） | `backups/case_claims_equipment_cleanup_20261201_164222/`（資料庫、原始碼） | `ri-frontend:before-case-claims-equipment-20261201_164222` | 162 組隔離 API、完整畫面回歸、相同輸入 367 次結果一致；正式 207 個靜態檔逐檔一致 |
+| 12-01 14:49 | Electronic Equipment QS Type／保障項目調整（無 migration；回復：`backups/ee_refinement_20261201_144932/rollback.sh`） | `backups/ee_refinement_20261201_144932/`（資料庫、文件、原始碼） | `ri-backend:before-ee-refinement-20261201_144932`／`ri-frontend:before-ee-refinement-20261201_144932` | 完整隔離 API 162／162 組、完整畫面回歸通過，Electronic Equipment 專項 26／26 通過 |
+| 11-30 16:17 | 共用理賠及會計日期檢查、Great American／QBE 理賠再保人判斷；Production 骨架測試逐表核對（只換後端，無 migration；回復：`backups/backend_validation_20261130_161720/rollback.sh`） | `backups/backend_validation_20261130_161720/`（資料庫、原始碼） | `ri-backend:before-backend-validation-20261130_161720` | 38,582 次行為比對一致、162 組隔離 API、完整畫面回歸（含骨架 79 項）；正式後端 531 個檔案逐檔一致、首頁與 API 正常 |
+| 11-30 14:27 | Production Report 將 Report versions 移至摘要上方（僅前端版面） | `backups/production_versions_layout_20261130_142746/`（資料庫、原始碼） | `ri-frontend:before-production-versions-layout-20261130_142746` | Production API 84/84、畫面 A＋F、桌面與手機模擬互動檢查；正式靜態檔與候選映像逐檔一致；無 migration、無資料修改 |
+| 11-30 14:19 | 案件工作區拆出文件讀取、上傳、下載、選取與刪除（只換前端，無 migration；回復：`backups/case_documents_refactor_20261130_141939/rollback.sh`） | `backups/case_documents_refactor_20261130_141939/`（資料庫、原始碼） | `ri-frontend:before-case-documents-refactor-20261130_141939` | 162 組隔離 API、完整畫面回歸、Oversea 68 項、Broker Note 下載與刪除；206 個正式靜態檔與候選映像逐檔一致 |
+| 11-30 11:21 | Oversea New／Renew 與關聯續保（無 migration；回復：`backups/oversea_renewal_20261130_112137/rollback.sh`） | `backups/oversea_renewal_20261130_112137/`（資料庫、原始碼） | `ri-backend:before-oversea-renewal-20261130_112137`／`ri-frontend:before-oversea-renewal-20261130_112137` | 候選映像完整隔離 API 162 組、完整畫面回歸通過；Oversea 關聯續保畫面 9 項通過，上線後程式及靜態檔逐檔核對 |
+| 11-30 09:29 | SPA／Admin 共用閒置登出來源；Facility 會計狀態共用，移除無呼叫端的舊檢查（無 migration；回復：`backups/code_consolidation_20261130_092934/rollback.sh`） | `backups/code_consolidation_20261130_092934/`（資料庫、原始碼） | `ri-backend:before-code-consolidation-20261130_092934`／`ri-frontend:before-code-consolidation-20261130_092934` | 161 組隔離 API、完整畫面回歸、前端 206 檔逐檔一致、上線後程式雜湊與連線檢查 |
+| 11-29 21:51 | Debit／Credit Note 比例換行修正（無 migration；回復：`backups/debit_format_20261129_215130/rollback.sh`） | `backups/debit_format_20261129_215130/`（資料庫、文件、原始碼） | `ri-frontend:before-debit-format-20261129_215130` | USD／TWD 原單、批單、退費及分期共 13 組金額及比例檢查，既有批單 Note 27／27 通過 |
+| 11-29 21:28 | 各險種文件欄位間距及 Cover Note 範例（無 migration；回復：`backups/document_spacing_20261129_212747/rollback.sh`） | `backups/document_spacing_20261129_212747/`（資料庫、文件、原始碼） | `ri-backend:before-document-spacing-20261129_212747`／`ri-frontend:before-document-spacing-20261129_212747` | 各險種及 Facility 的 Cover Note、Placing Slip 欄位間距，System Guides 清單／下載驗證 |
+| 11-29 21:10 | 文件排版一致化及七份 Cover Note 範例（無 migration；回復：`backups/document_layout_20261129_211035/rollback.sh`） | `backups/document_layout_20261129_211035/`（資料庫、文件、原始碼） | `ri-backend:before-document-layout-20261129_211035`／`ri-frontend:before-document-layout-20261129_211035` | 各險種 Cover Note、Placing Slip、批單分頁及 System Guides 清單／下載驗證 |
+| 11-29 20:52 | Electronic Equipment QS（無 migration；回復：`backups/electronic_equipment_20261129_205219/rollback.sh`） | `backups/electronic_equipment_20261129_205219/`（資料庫、文件、原始碼） | `ri-backend:before-electronic-equipment-20261129_205219`／`ri-frontend:before-electronic-equipment-20261129_205219` | 完整隔離 API 161／161 組、完整畫面回歸通過，Electronic Equipment 專項 20／20 通過 |
+| 11-29 11:33 | 手動新增 New／Renew 不列續保來源查核（migration 0029） | `backups/manual_renew_review_20261129_113308/`（資料庫、文件、原始碼） | `ri-backend:before-manual-renew-review-20261129_113308`／`ri-frontend:before-manual-renew-review-20261129_113308` | 隔離 API 158/158 組、完整畫面通過；4 筆手動案件誤列紀錄結案，文件不移動 |
+| 11-29 09:56 | Reference Documents 跨年度共用、案件／文件鎖與最新條件 （migrations 0021–0028） | `backups/reference_documents_20261129_095656/`（資料庫、文件、原始碼） | `ri-backend:before-reference-documents-20261129_095656`／`ri-frontend:before-reference-documents-20261129_095656` | 隔離 API 158/158 組、完整畫面 663 項 PASS；4 筆來源不完整保留人工確認 |
+| 11-28 09:19 | Accounting 整批取消依當次 Mark reviewed 送出，跨幣別合併；顯示阻擋交易（migration 0020_finance_review_submission；回復：`backups/review_submission_20261128_091900/rollback.sh`） | `backups/review_submission_20261128_091900/`（DB、文件、原始碼） | `ri-backend:before-review-submission-20261128_091900`／`ri-frontend:before-review-submission-20261128_091900` | 完整 API 155/155 組、畫面 666 項通過；重現 52 TWD＋3 USD 整批取消，另次收款仍保留；正式套用 migration 後核對資料與測過的映像 |
+| 11-27 23:22 | 永久刪除新系統案件 TWPF2611001、TWPR2608001（業主授權的維護程序，§4「案件永不實體刪除」之例外）：含 2 筆收款紀錄（TWD 25,988、7,088）、財會審核批次 1、文件 5、版本紀錄 9、號碼計數 TWPF2611／TWPR2608（下一件從 001 開始）；Insured 主檔保留 | `backups/case_delete_20261127_232214`（database.sql、case-files.tar） | —（程式未變） | 正式資料副本演練通過（第二次執行自動停止）；其他資料表與保留列前後相同；版本紀錄保護原樣補回 |
+| 11-27 23:15 | 第六次清空舊資料（交易 378、內部標記 3、審核批次 2（含 1 個混合批次，業主同意整批刪除）、未被案件使用的 Insured 288（保留 6）、Legacy 操作紀錄 61；業主同意的正式資料刪除） | `backups/legacy_clear_20261127_231545` | —（程式未變） | 正式資料副本演練通過（第二次執行自動停止）；正式比對只有清空期間重新登入造成的登入資料差異，其他資料表、保留的 MDM 與 Finance 紀錄前後相同；保護觸發器補回 |
+| 11-27 21:53 | Accounting 對帳與收付款彈窗新增 Download Excel、Cash Amount 改名（前端；回復：`backups/accounting_dialog_excel_20261127_215347/rollback.sh`） | `backups/accounting_dialog_excel_20261127_215347/`（DB、原始碼） | `ri-frontend:before-accounting-dialog-excel-20261127_215347` | `ri-frontend:accounting-dialog-excel-20261127` 建置、畫面 A 62/62、Accounting 載入 9/9、桌面／手機實際下載、相關 API 3 組、正式檔案與候選映像一致；無 migration |
+| 11-27 20:19 | CGL XOL、文件版本及一般臨分批單分期（含 migration；回復：`backups/cgl_xol_20261127_201854/rollback.sh`） | `backups/cgl_xol_20261127_201854/`（重試部署前資料庫、文件及原始碼）；`backups/cgl_xol_20261127_201743/`（0019 migration 前資料庫及文件；第一次重啟連線重設後應用程式自動回復，再以已測試映像重試成功） | `ri-backend:before-cgl-xol-20261127_201854`／`ri-frontend:before-cgl-xol-20261127_201854` | 已測試候選映像：API 154/154 組、完整畫面 659 項 PASS、金額一致性 3017 組、密碼一致性 20 組；CGL XOL Cover Note 17 項及批單 Note 27 項；部署後核對程式與映像 |
 | 11-27 19:00 | 案件頁新增 History 分頁：Announce 後的事件與欄位修改前／後（§4.9；前後端；無 migration、不改資料；回復：`backups/case_history_20261127_190049/rollback.sh`） | `backups/case_history_20261127_190049/`（含部署前 DB、被覆蓋原始碼、回復腳本） | `ri-backend:before-case-history-20261127_190049`／`ri-frontend:before-case-history-20261127_190049` | 候選映像 API 149/149 組（新增 case_history 41 項）；畫面全部階段 658 項通過、0 失敗（新增 HI 11 項）。第一次完整畫面測試 2 項失敗：HI 用的 ui.sales 密碼被 P2 改掉（已改用 ui.admin）；GI「減少動態效果時側欄反白位置」偶發（單獨 3 次＋完整重跑共 4 次通過，本次未改側欄） |
 | 11-27 15:46 | 匯率更正：2026-10 INR 0.000001 → 0.3372（歷史月份已鎖定，業主授權維護更正；版本 2、維持鎖定） | `backups/fx_inr_fix_20261127_154632/` | —（程式未變） | 正式資料副本演練：只有該筆匯率與版本快照改變、第二次執行自動停止 |
 | 11-27 14:45 | 舊資料匯入：匯率待定（TBA／空白）的外幣列可匯入，之後依 FX Rates 換算（只換後端；未經事前同意即部署、業主事後同意保留；回復：`~/RI System/legacy-awaitfx-work/rollback.sh 20261127_144504`） | `backups/legacy_awaitfx_20261127_144504/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-awaitfx-20261127_144504` | API 148/148 組（匯入 107/107，新增 15 項、舊程式會失敗）；全部畫面測試 647 項通過；正式資料副本以業主檔案實測 378 筆、0 錯誤、0 警告，原可匯 371 列轉換相同，副本試算匯率後與 Excel 公式差 0.4 元以內；無 migration、部署不改資料 |
@@ -663,6 +713,8 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 | 11-24 | 更新完整 MDM／Schema 指南 | `backups/release_guides_20261124_144058` | `ri-backend:before-release-guides-20261124_144058` | 37 表、380 欄逐一核對，離線版面、隔離與正式下載及權限驗證；無 migration 或業務資料寫入 |
 
+| 12-01 | 更新完整 MDM／Schema 指南 | `backups/release_guides_20261201_150455` | `ri-backend:before-release-guides-20261201_150455` | 48 表、470 欄逐一核對，離線版面、隔離與正式下載及權限驗證；無 migration 或業務資料寫入 |
+
 （回復映像標籤指 `ri-backend:` 與 `ri-frontend:` 兩個映像。「有」表示當次有備份但原紀錄未寫檔名。完整驗證細節見封存的變更紀錄。2026-11-10 以前的紀錄見 `docs/archive/VM-RULES-HISTORY-2026-11.md`。）
 
 ### 資料清理紀錄（舊資料）
@@ -674,8 +726,41 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - **資料清理（2026-11-17 第三次，業主要求）**：清空再次匯入的舊資料：交易 6,102 筆（3 批）、上傳內部標記 4 筆、MDM Insured 全部 1,681 筆（沒有案子使用）、Legacy 操作紀錄 8 筆（保護暫時移除後原樣補回）；沒有 Finance 對帳或收付登錄。Legacy 原因設定 4 筆保留。備份 `backups/legacy_clear_20261117_143435`。
 - **資料清理（2026-11-18 第四次，業主要求）**：清空再次匯入的舊資料：交易 11,025 筆、上傳內部標記 14 筆（Excel 已不保留，0 個檔）、MDM Insured 2,690 筆（沒有案子使用的全部；案件使用中的 1 筆保留）、Legacy 操作紀錄 28 筆（保護暫時移除後原樣補回）；沒有 Finance 對帳。Legacy 原因設定 4 筆保留。備份 `backups/legacy_clear_20261118_163327`。
 - **資料清理（2026-11-27 第五次，業主要求）**：清空 11-26 匯入的舊資料：交易 13,072 筆（含未確認草稿 3 筆）、上傳內部標記 30 筆（Excel 未保留，0 個檔）、沒有案子使用的 MDM Insured 2,816 筆（案件使用中的 4 筆保留）、Legacy 操作紀錄 64 筆（含 11-27 F17753／F17953 更正紀錄；保護暫時移除後原樣補回）；沒有舊資料的 Finance 對帳。Legacy 原因設定 4 筆保留。備份 `backups/legacy_clear_20261127_132220`。重新匯入時 F17753／F17953 須先清空 Register 的「v-…」編號（§17.1 匯入警告）。
+- **資料清理（2026-11-27 第六次，業主要求）**：清空當天匯入的舊資料：交易 378 筆、上傳內部標記 3 筆（Excel 未保留）、財會審核批次 2 個（舊資料 53 筆那批，以及混有新系統帳款 TWGL2606001-R1-T1、TWGL2606001-E01-R1-T1 的批次整批刪除，業主確認；兩筆回到未審核、無收付款）、沒有案子使用的 MDM Insured 288 筆（保留 6 筆）、Legacy 操作紀錄 61 筆（保護暫時移除後原樣補回）。Legacy 原因設定 4 筆保留。備份 `backups/legacy_clear_20261127_231545`。
 
 ## 近期變更
+
+- 2026-12-02：已確認的舊交易可有條件更正（業主 12-02 決定，14:42 部署；回復：`~/RI System/legacy-edit-fields-work/rollback.sh 20261202_144252`）：詳情見 §17.3。
+
+- 2026-12-02：修正新生成 Word 文件的結構及功能變數更新提示，調整 System Guides 封裝相容性；既存案件文件未修改。
+
+- 2026-12-01：本次公告與完整 MDM／Schema 指南更新：依目前 VM 核對資料表、案件種類、參考文件、續保、Dashboard 與會計流程；只更新參考文件。
+
+- 2026-12-01：Electronic Equipment QS Type 固定；Occupation 畫面改名 Subject Matter Insured，Coverage & Sum Insured 固定四列並保留舊資料。
+
+- 2026-11-30：將案件文件操作及表單狀態移至 `useCaseDocuments`，沿用既有公布、續保與案件操作鎖流程。
+
+- 2026-11-30：整理閒置登出與 Facility 會計狀態共用程式，維持既有行為；修正電子設備與 Oversea 畫面測試步驟。
+
+- 2026-11-29：Debit／Credit Note 的 Order Hereon、佣金與 Tax 比例欄加寬，避免比例及百分比符號換行；USD／TWD 的金額使用既有千分位與幣別取位規則。
+
+- 2026-11-29：修正 Product Recall、Property、Electronic Equipment 等 Cover Note 與 Placing Slip 動態欄位未保留間隔列；更新七份 SAMPLE Cover Note。
+
+- 2026-11-29：統一 Stock Throughput Cover Note、Placing Slip／Addendum 和正式 Endorsement 的頁首、字型與阿拉伯數字頁碼；Placing Slip 欄位列不拆頁；System Guides 提供五種 QS 及 Property／CGL XOL 的 SAMPLE Cover Note。
+
+- 2026-11-29：開放 Electronic Equipment QS；Information 不含 Construction，Coverage & Sum Insured 逐項輸入保額或 Not Covered。
+
+- 2026-11-29：手動新增案件的 New／Renew 不觸發續保來源查核；僅系統 Renewal 流程建立的續保依來源查核。
+
+- 2026-11-29：新增跨年度 Reference Documents、案件與文件操作鎖、Account List 最新已公告條件。
+
+- 2026-11-28：Accounting 整批取消依一次 Mark reviewed 送出的交易範圍，含同次各幣別。視窗會顯示有有效收付款或歷史抵銷的交易。
+
+- 2026-11-27：業主要求永久刪除 TWPF2611001、TWPR2608001（含收款、審核、文件與版本紀錄；號碼釋出；Insured 保留），23:22 執行，備份 `backups/case_delete_20261127_232214`。一般規則不變：案件與主檔永不實體刪除，只能由業主授權的維護程序處理。
+
+- 2026-11-27：依業主要求第六次清空舊資料（含 1 個混合審核批次整批刪除），見 §17 資料清理。
+
+- 2026-11-27：Accounting 的 Mark reviewed、Record selected 可下載對帳 Excel。Record selected 帶入本次收付款金額，畫面改稱 Receipt / Payment Amount。
 
 - 2026-11-27：案件頁新增 History 分頁（業主要求，19:00 部署，前後端）：Announce 之後的修改可看欄位改前／改後，見 §4.9。
 
@@ -796,3 +881,12 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - 2026-11-11：依業主指示完成 Oversea 批單 100% Premium 增減與分期 Production 認列的驗證、備份及部署。
 - 2026-11-11：Oversea 批單可自行選擇 Brokerage 分期；完成驗證、備份及部署。
 - 2026-11-11：§3「大型測試時段與記憶體」修訂：同仁正式使用前大型測試不限時段，正式使用後才限下班後；swap 檢查與停止不用的測試環境照舊。
+
+
+### 2026-11-29 15:54：Property XOL Placement
+
+- Property XOL 每層為獨立案件和 TW Ref.，Limit of Liability 以 xs 前後兩筆金額輸入。Underlying Limits 跟隨 xs 後金額，底層 0 依確認文字處理。
+- 每案 100% Premium，Reinsurer Premium 為 100% 基礎保費，帳務乘以該再保人 Share。Share 合計不得超過 100%，未達 100% 可繼續並提示。
+- Cover Note、Placing Slip 和 Property QS 流程依確認規則處理；無資料庫 migration。部署前備份位於 `backups/property_xol_20261129_155432/`。
+
+- 2026-11-30：部署 Oversea New／Renew 與關聯續保；不批次修改舊案。

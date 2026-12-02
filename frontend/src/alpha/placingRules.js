@@ -1,10 +1,10 @@
 export const PLACING_RULES_VERSION = 'placing-qs-20261028-v1'
 export const BUSINESS_OPTIONS = ['Manufacturer', 'Distributor', 'Importer', 'Exporter', 'Other']
 export const REGION_OPTIONS = ['USA/Canada', 'Rest of World', 'Other']
-export const placingRulesEnabled = p => p?.placingRulesVersion === PLACING_RULES_VERSION && p?.reinsuranceStructure === 'QS' && ['Property', 'Commercial General Liability', 'Product Recall'].includes(p?.classOfBusiness)
+export const placingRulesEnabled = p => p?.placingRulesVersion === PLACING_RULES_VERSION && (p?.reinsuranceStructure === 'QS' && ['Property', 'Electronic Equipment', 'Commercial General Liability', 'Product Recall'].includes(p?.classOfBusiness) || p?.reinsuranceStructure === 'XOL' && p?.classOfBusiness === 'Property' && p?.propertyXolRules === 'property-xol-v1')
 export const newCgl = p => placingRulesEnabled(p) && p.classOfBusiness === 'Commercial General Liability'
 export const ordinaryPlacement = p => !(p?.reinsurers || []).some(r => r?.name) || (p?.reinsurers || []).some(r => r?.name && !/\(Facility\)\s*$/i.test(r.name))
-export const propertyExtraFields = p => placingRulesEnabled(p) && p.classOfBusiness === 'Property' && ordinaryPlacement(p)
+export const propertyExtraFields = p => placingRulesEnabled(p) && ['Property', 'Electronic Equipment'].includes(p.classOfBusiness) && ordinaryPlacement(p)
 export const businessText = info => (info?.insuredBusinessSelections || []).map(x => x === 'Other' ? info.insuredBusinessOther || '' : x).join('\n')
 const filled = x => x != null && String(x).trim() !== ''
 
@@ -12,7 +12,7 @@ export function placingExtraIssues(p) {
   if (!placingRulesEnabled(p)) return []
   const issues = []
   const add = (field, label) => issues.push({ field, label })
-  if (p.classOfBusiness === 'Property' && !filled(p.basisOfValuation)) add('basisOfValuation', 'Basis of Valuation')
+  if (['Property', 'Electronic Equipment'].includes(p.classOfBusiness) && !filled(p.basisOfValuation)) add('basisOfValuation', 'Basis of Valuation')
   if (newCgl(p)) {
     if (!filled(p.deductibles) && !filled(p.selfInsuredRetention)) add('deductibles', 'Complete Deductibles or Self-Insured Retention.')
     const info = p.cglInformation || {}

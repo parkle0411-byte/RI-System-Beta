@@ -12,6 +12,7 @@ JavaScript 與這裡的 Python 餵同一批輸入，要求輸出完全一致。�
 
 VM 2026-10-06：只有已驗證的批單編輯可透過 allow_negative_premiums 接受本次負保費差額；一般案件沿用非負限制。
 """
+from .calendar_dates import is_calendar_date
 from .facility_selection import selection_issues as facility_selection_issues
 from .property_qs_currency import invalid as invalid_property_qs_currency, scope as property_qs_currency_scope, MESSAGE as PROPERTY_QS_CURRENCY_MESSAGE
 from .stp import scope as stp_scope
@@ -189,17 +190,18 @@ def normalize_draft(input_, *, allow_negative_premiums=False, existing_premiums=
     inp = input_
     from .oversea import enabled as oversea_enabled
     if oversea_enabled(inp):
-        keep = {'premiumAdjustment','installmentEnabled','performanceInstallments','parentTwRef','endorsementSeq','endorsementSource','endorsementRules','endoEffectiveDate','endoTypes','endoText','ownerPersonnelId','ownerPersonnelName','aePersonnelId','aeEmail','reinsuranceStructure','classOfBusiness','classCode','currency','originalPremium','reinsured','receiptPaymentDate','performanceMonth','reinsurers','originalInsured','originalInsuredCn','policyFrom','policyFromTime','policyTo','policyToTime','ae','status','transactions','paymentEntries','confirmedProductionKeys','productionExclusions','postedAt','reversalCycle','pendingReversalOffset','accountingNotifications','statementNo'}
+        keep = {'newOrRenew','renewedFromTwRef','premiumAdjustment','installmentEnabled','performanceInstallments','parentTwRef','endorsementSeq','endorsementSource','endorsementRules','endoEffectiveDate','endoTypes','endoText','ownerPersonnelId','ownerPersonnelName','aePersonnelId','aeEmail','reinsuranceStructure','classOfBusiness','classCode','currency','originalPremium','reinsured','receiptPaymentDate','performanceMonth','reinsurers','originalInsured','originalInsuredCn','policyFrom','policyFromTime','policyTo','policyToTime','ae','status','transactions','paymentEntries','confirmedProductionKeys','productionExclusions','postedAt','reversalCycle','pendingReversalOffset','accountingNotifications','statementNo'}
         inp = {k:v for k,v in inp.items() if k in keep}
         inp['typePrefix'] = ''
-        inp['newOrRenew'] = 'New'
+        inp['newOrRenew'] = inp.get('newOrRenew') or 'New'
         if inp.get('installmentEnabled'):
             # 2026-11-12：分期不是清單時不在這裡出錯，交給下方的格式檢查回 400。
             inp['receiptPaymentDate']=next((r.get('paymentBaseDate') or '' for r in (inp.get('performanceInstallments') if isinstance(inp.get('performanceInstallments'),list) else []) if isinstance(r,dict)), '')
         else:inp['performanceInstallments']=[]
     inactive = {}
-    if cgl_qs_scope(inp):
-        # These preserved legacy values have no CGL QS input or output.
+    from .electronic_equipment import scope as equipment_scope
+    if cgl_qs_scope(inp) or equipment_scope(inp):
+        # These preserved legacy values have no input or output for this class.
         # They must not prevent completing a case after a Class change.
         inactive = {key: inp[key] for key in ('sumInsured',) if key in inp}
         inp = {**inp, 'sumInsured': []}
@@ -333,6 +335,10 @@ def normalize_draft(input_, *, allow_negative_premiums=False, existing_premiums=
             type_prefix = js_slice(stored_type, 0, 120)
     type_ = text((f"{type_prefix} {suffix}" if type_prefix else suffix) if suffix else type_prefix, 200)
 
+    if equipment_scope(inp):
+        from .electronic_equipment import TYPE as EQUIPMENT_TYPE
+        type_prefix, type_ = 'Electronic Equipment', EQUIPMENT_TYPE
+
     if is_standard_cgl(inp):
         type_prefix = text(cgl_type_prefix(inp), 120)
         if type_prefix and type_prefix not in TYPE_PREFIXES:
@@ -373,7 +379,7 @@ def normalize_draft(input_, *, allow_negative_premiums=False, existing_premiums=
     value["endoText"] = text(get(inp, "endoText"), 5000)
     value["type"] = type_
     value["typePrefix"] = type_prefix
-    value["originalInsured"] = text(get(inp, "originalInsured"), 240)
+    value["originalInsured"] = text(get(inp, "originalInsured"), 5000)
     value["originalInsuredCn"] = text(get(inp, "originalInsuredCn"), 240)
     value["reinsured"] = text(get(inp, "reinsured"), 240)
     value["situations"] = situations if situations else [{"address": "", "postcode": ""}]
@@ -407,8 +413,6 @@ def normalize_draft(input_, *, allow_negative_premiums=False, existing_premiums=
     value["performanceInstallments"] = performance_installments
     if value["installmentEnabled"] and len(performance_installments) < 2 and not property_scope(inp) and not stp_scope(inp) and not oversea_enabled(inp):
         errors.append(MINIMUM_INSTALLMENTS_MESSAGE)
-    if allow_negative_premiums and not oversea_enabled(inp) and (value["installmentEnabled"] or performance_installments):
-        errors.append("Endorsements must use a single premium settlement; installments are not allowed.")
     if allow_negative_premiums and value["installmentEnabled"] and value["originalPremium"] is not None:
         for index, row in enumerate(performance_installments):
             if row["premium"] is not None and row["premium"] * value["originalPremium"] < 0:
@@ -419,6 +423,18 @@ def normalize_draft(input_, *, allow_negative_premiums=False, existing_premiums=
         "name": "", "sharePct": None, "premium": None, "riCommPct": None, "taxPct": None,
         "paymentTermsDays": None, "foreignBroker": "", "settlementRef": ""}]
     value["sumInsured"] = sum_insured if sum_insured else [{"category": "", "amount": None, "locationIndex": 0}]
+    if equipment_scope(inp):
+        coverage = []
+        for index, row in enumerate(rows(get(inp, 'equipmentCoverage'), 'Coverage & Sum Insured', errors)):
+            coverage.append({
+                'name': text(get(row, 'name'), 240),
+                'amount': nullable_number(get(row, 'amount'), f'Coverage {index + 1} amount', errors, min=0),
+                'notCovered': get(row, 'notCovered') is True,
+                **({'legacyName': text(get(row, 'legacyName'), 240)} if text(get(row, 'legacyName'), 240) else {}),
+                **({'legacyNotCovered': True} if get(row, 'legacyNotCovered') is True else {}),
+            })
+        from .electronic_equipment import normalize_coverage
+        value['equipmentCoverage'] = normalize_coverage(coverage, text(get(inp, 'occupation'), 3000))
     value["lossAdvisedDate"] = js_or(nullable_date(get(inp, "lossAdvisedDate"), "Loss record advised date", errors), "")
     value["lossRecordYears"] = nullable_number(get(inp, "lossRecordYears"), "Loss record years", errors, min=0, integer=True)
     value["lossRecord"] = loss_record
@@ -439,6 +455,15 @@ def normalize_draft(input_, *, allow_negative_premiums=False, existing_premiums=
         value['interest'] = 'Reinsurance of the Reinsured’s liability under the original policy.'
     value["limitOfLiability"] = (text(get(inp, "limitOfLiability"), 5000) if stp_scope(inp) else nullable_number(get(inp, "limitOfLiability"), liability_limit_label(inp), errors, min=0))
     value["aggregateLimit"] = nullable_number(get(inp, "aggregateLimit"), "Aggregate Limit", errors, min=0)
+    from .property_xol import scope as property_xol_scope
+    if property_xol_scope(inp):
+        value['propertyXolRules'] = inp['propertyXolRules']
+        value['propertyXolExcess'] = nullable_number(get(inp, 'propertyXolExcess'), 'Excess of', errors, min=0)
+    from .cgl_xol import scope as cgl_xol_scope
+    if cgl_xol_scope(inp):
+        import copy
+        raw_xol = inp.get('cglXol')
+        value['cglXol'] = copy.deepcopy(raw_xol) if isinstance(raw_xol, dict) else {}
     value["underlyingLimits"] = "" if reinsurance_structure == "QS" else text(get(inp, "underlyingLimits"), 3000)
     value["subLimits"] = text(get(inp, "subLimits"), 3000)
     value["deductibles"] = text(get(inp, "deductibles"), 3000)
@@ -501,7 +526,8 @@ def normalize_draft(input_, *, allow_negative_premiums=False, existing_premiums=
 
     from .calc.swiss_facility import applies as swiss_applies
     if swiss_applies(value) and not value.get("parentTwRef"):
-        value["paymentTermsDays"] = 90
+        from .accounting_policy import fixed_cedant
+        if fixed_cedant(value): value["paymentTermsDays"] = 90
         for r in value["reinsurers"]:
             from .calc.swiss_facility import is_swiss_facility
             if is_swiss_facility(r["name"]):
@@ -509,7 +535,7 @@ def normalize_draft(input_, *, allow_negative_premiums=False, existing_premiums=
         from .swiss_cgl import target as swiss_cgl
         if swiss_cgl(value):
             for period in value["performanceInstallments"]:
-                period["paymentTermsDays"] = 90
+                if fixed_cedant(value): period["paymentTermsDays"] = 90
                 mapping = period.setdefault("reinsurerPaymentTerms", {})
                 for index, r in enumerate(value["reinsurers"]):
                     if is_swiss_facility(r["name"]):
@@ -674,13 +700,12 @@ def validate_announce_ready(payload, *, allow_zero_loss_years=False, case_kind=N
     value = payload if isinstance(payload, (dict, list)) else {}
     from .product_recall import scope as recall_scope
     product_recall = recall_scope(value)
+    from .cgl_xol import scope as cgl_xol_scope, issues as cgl_xol_issues
     if property_qs_currency_scope(value) and str(value.get("currency") or "").strip().upper() not in ("TWD", "USD"):
         add("currency", PROPERTY_QS_CURRENCY_MESSAGE)
     from .stp import scope as stp_scope, issues as stp_issues
     if stp_scope(value):
         issues.extend(stp_issues(value))
-    if js_truthy(get(value, "parentTwRef")) and not oversea_enabled(value) and (get(value, "installmentEnabled") is True or get(value, "performanceInstallments")):
-        add("installmentEnabled", "Endorsements must use a single premium settlement")
     if not _is_int_number(get(value, "ownerPersonnelId")) or js_to_number(get(value, "ownerPersonnelId")) < 1:
         add("ownerPersonnelId", "Case Owner")
     for field, label in (
@@ -709,14 +734,14 @@ def validate_announce_ready(payload, *, allow_zero_loss_years=False, case_kind=N
     address_label = 'Original Insured Address' if stp_scope(value) else 'Principal Address' if is_standard_cgl(value) else 'Situation'
     situations = get(value, "situations")
     situations = situations if is_array(situations) else []
-    if not situations and not product_recall:
+    if not situations and not product_recall and not cgl_xol_scope(value):
         add("situations", address_label)
     for index, row in enumerate(situations):
-        if product_recall and not _filled(get(row, "address")) and not _filled(get(row, "postcode")):
+        if (product_recall or cgl_xol_scope(value)) and not _filled(get(row, "address")) and not _filled(get(row, "postcode")):
             continue
         if not _filled(get(row, "address")):
             add(f"situations.{index}.address", f"Principal Address {index + 1}" if is_standard_cgl(value) else f"Situation {index + 1} Risk Address")
-        if not ((cgl_qs_scope(value) or product_recall) and not _filled(get(row, "postcode"))) and not (PROPERTY_POSTCODE if property_scope(value) or stp_scope(value) else _POSTCODE_RE).match(js_trim(js_to_string(js_or(get(row, "postcode"), "")))):
+        if not ((cgl_qs_scope(value) or cgl_xol_scope(value) or product_recall) and not _filled(get(row, "postcode"))) and not (PROPERTY_POSTCODE if property_scope(value) or stp_scope(value) else _POSTCODE_RE).match(js_trim(js_to_string(js_or(get(row, "postcode"), "")))):
             add(f"situations.{index}.postcode", f"{address_label} {index + 1} Postcode")
 
     reinsurers = get(value, "reinsurers")
@@ -734,7 +759,7 @@ def validate_announce_ready(payload, *, allow_zero_loss_years=False, case_kind=N
             continue
         if not _filled(get(row, "premium")):
             add(f"reinsurers.{index}.premium", f"Reinsurer {n} Premium")
-        if not _filled(get(row, "riCommPct")):
+        if not cgl_xol_scope(value) and not _filled(get(row, "riCommPct")):
             add(f"reinsurers.{index}.riCommPct", f"Reinsurer {n} Deductions")
         if not _filled(get(row, "taxPct")):
             add(f"reinsurers.{index}.taxPct", f"Reinsurer {n} Tax")
@@ -746,33 +771,42 @@ def validate_announce_ready(payload, *, allow_zero_loss_years=False, case_kind=N
 
     if not _filled(get(value, "limitOfLiability")):
         add("limitOfLiability", liability_limit_label(value))
-    if not product_recall and not _filled(get(value, "deductibles")):
+    if not product_recall and not cgl_xol_scope(value) and not _filled(get(value, "deductibles")):
         add("deductibles", "Deductibles")
     from .sum_insured import all_facility
-    if not all_facility(value) and not _filled(get(value, "originalConditions")):
+    if (cgl_qs_scope(value) or cgl_xol_scope(value)) and not _filled(get(value, "originalExclusions")):
+        add("originalExclusions", "Original Exclusions")
+    if (cgl_qs_scope(value) or cgl_xol_scope(value) or not all_facility(value)) and not _filled(get(value, "originalConditions")):
         add("originalConditions", "Original Conditions")
     if not product_recall and not is_standard_cgl(value) and not stp_scope(value) and get(value, "basisOfValuation") == "Other" and not _filled(get(value, "basisOfValuationOther")):
         add("basisOfValuationOther", "Basis of Valuation — Other")
     if not product_recall and not is_standard_cgl(value) and not stp_scope(value):
+        from .electronic_equipment import scope as equipment_scope, issues as equipment_issues
         if not _filled(get(value, "occupation")):
-            add("occupation", "Occupation")
-        if not _filled(get(value, "construction")):
+            add("occupation", "Subject Matter Insured" if equipment_scope(value) else "Occupation")
+        if not equipment_scope(value) and not _filled(get(value, "construction")):
             add("construction", "Construction")
 
-        sum_insured = get(value, "sumInsured")
-        sum_insured = sum_insured if is_array(sum_insured) else []
-        if not sum_insured:
-            add("sumInsured", "Breakdown of Sum Insured")
-        for index, row in enumerate(sum_insured):
-            n = index + 1
-            if not _filled(get(row, "category")):
-                add(f"sumInsured.{index}.category", f"Sum insured {n} Interest insured")
-            amount = js_to_number(get(row, "amount"))
-            if not _filled(get(row, "amount")) or not js_is_finite(amount) or amount <= 0:
-                add(f"sumInsured.{index}.amount", f"Sum insured {n} Amount must be greater than 0")
-        for issue in placement_issues(value):
-            add(issue["field"], issue["label"])
-    issues.extend(underlying_issues(value))
+        if equipment_scope(value):
+            issues.extend(equipment_issues(value))
+        else:
+            sum_insured = get(value, "sumInsured")
+            sum_insured = sum_insured if is_array(sum_insured) else []
+            if not sum_insured:
+                add("sumInsured", "Breakdown of Sum Insured")
+            for index, row in enumerate(sum_insured):
+                n = index + 1
+                if not _filled(get(row, "category")):
+                    add(f"sumInsured.{index}.category", f"Sum insured {n} Interest insured")
+                amount = js_to_number(get(row, "amount"))
+                if not _filled(get(row, "amount")) or not js_is_finite(amount) or amount <= 0:
+                    add(f"sumInsured.{index}.amount", f"Sum insured {n} Amount must be greater than 0")
+            for issue in placement_issues(value):
+                add(issue["field"], issue["label"])
+    if not cgl_xol_scope(value):
+        issues.extend(underlying_issues(value))
+    else:
+        issues.extend(cgl_xol_issues(value))
     issues.extend(type_issues(value))
     issues.extend(risk_details_issues(value))
     issues.extend(information_issues(value))
@@ -800,12 +834,11 @@ def validate_announce_ready(payload, *, allow_zero_loss_years=False, case_kind=N
             add(f"lossRecord.{index}.lossPaid", f"Loss {n} Loss Amount")
 
     if _filled(get(value, 'renewedFromTwRef')):
-        from .claims_views import _real_date
         for index, row in enumerate(value.get('claimLossSnapshots') or []):
             if not isinstance(row, dict):
                 add(f'claimLossSnapshots.{index}', 'Claim loss snapshot is invalid')
                 continue
-            if not _real_date(row.get('date')):
+            if not is_calendar_date(row.get('date')):
                 add(f'claimLossSnapshots.{index}.date', f'Claim loss {index + 1} Date of Loss')
             if not _filled(row.get('cause')):
                 add(f'claimLossSnapshots.{index}.cause', f'Claim loss {index + 1} Cause')
@@ -832,6 +865,8 @@ def validate_announce_ready(payload, *, allow_zero_loss_years=False, case_kind=N
                 if not re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z", js_to_string(js_or(get(row, "paymentBaseDate"), ""))):
                     add(f"performanceInstallments.{index}.paymentBaseDate", f"Installment {n} payment base date")
             total_premium = js_to_number(js_or(get(value, "originalPremium"), 0))
+            if get(value, 'parentTwRef'):
+                total_premium = 0  # Endorsements allocate the adjustment using shared ratios.
             if total_premium == 0:
                 ratio_total = 0.0
                 for row in installment_rows:
@@ -873,7 +908,11 @@ def validate_announce_ready(payload, *, allow_zero_loss_years=False, case_kind=N
     from .calc.swiss_facility import applies as swiss_applies
     from .endorsement_rules import endorsement_issues
     issues.extend(endorsement_issues(value))
+    from .endorsement_rules import installment_issues as endorsement_installment_issues
+    issues.extend(endorsement_installment_issues(value))
     issues.extend(property_field_issues(value))
+    from .property_xol import issues as property_xol_issues
+    issues.extend(property_xol_issues(value))
     issues.extend(cgl_qs_issues(value))
     from .cgl_information import aggregate_issues
     issues.extend(aggregate_issues(value))

@@ -3,6 +3,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
+# Give the Vite build the same session module Django Admin serves.
+COPY --from=django /app/staticfiles/ri_system/session-idle.js /backend/ri_system/static/ri_system/session-idle.js
 RUN npm run build
 
 FROM nginx:1.28-alpine

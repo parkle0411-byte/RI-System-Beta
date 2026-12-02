@@ -108,14 +108,17 @@ def loss_text(p):
 
 def document_values(p, annual):
     from .facility_rules import fixed_interest
+    from .property_xol import scope as property_xol_scope
     recall=product_recall_scope(p); is_cgl=rules.cgl(p) or recall; currency=p.get('currency') or ''
+    property_xol = property_xol_scope(p)
     address='\n'.join(' '.join(str(x.get(k) or '').strip() for k in ('address','postcode')).strip() for x in p.get('situations') or [] if str(x.get('address') or '').strip())
     opt=lambda key: str(p.get(key) or '').strip() or None
     values={
         'TYPE':p.get('type'), 'REINSURED':p.get('reinsured'), 'INSURED':p.get('originalInsured'),
         'ORIGINAL INSURED':p.get('originalInsured'),'PERIOD':period(p), 'LOCATION':address or None,
         'INTEREST':fixed_interest(p) or opt('interest') or (rules.INTEREST if is_cgl else ''),
-        'LIMIT OF LIABILITY':money(p.get('limitOfLiability'),currency)+(' each occurrence and in the aggregate' if recall else ' each occurrence' if is_cgl else ''),
+        'LIMIT OF LIABILITY':money(p.get('limitOfLiability'),currency)+((' any one occurrence in excess of Original Policy Deductible' if p.get('propertyXolExcess') == 0 else ' any one occurrence in excess of Underlying Limits') if property_xol else ' each occurrence and in the aggregate' if recall else ' each occurrence' if is_cgl else ''),
+        'UNDERLYING LIMITS': (money(p.get('propertyXolExcess'), currency) + ' in excess of Original Policy Deductible') if property_xol and p.get('propertyXolExcess') else None,
         'AGGREGATE LIMIT':money(p.get('aggregateLimit'),currency) if p.get('aggregateLimit') else None,
         'SUB-LIMITS':opt('subLimits'),'DEDUCTIBLES':opt('deductibles'),
         'SELF-INSURED RETENTION':opt('selfInsuredRetention'),
@@ -147,6 +150,53 @@ def insert_row(table, reference, label, value, after=None):
     if after is None:table.append(row)
     else:table.insert(list(table).index(after)+1,row)
     return row
+
+def normalize_document_typography(root):
+    """Match the shared Word font without changing individual heading sizes."""
+    for run in root.iter(tag('r')):
+        props = run.find(tag('rPr'))
+        if props is None:
+            props = E.Element(tag('rPr'))
+            run.insert(0, props)
+        fonts = props.find(tag('rFonts'))
+        if fonts is None:
+            fonts = E.Element(tag('rFonts'))
+        else:
+            props.remove(fonts)
+        # rStyle must precede rFonts in the WordprocessingML schema.
+        style = props.find(tag('rStyle'))
+        props.insert(list(props).index(style) + 1 if style is not None else 0, fonts)
+        fonts.attrib.clear()
+        for key, value in (('ascii', 'Arial'), ('hAnsi', 'Arial'), ('eastAsia', '標楷體'), ('cs', 'Arial')):
+            fonts.set(tag(key), value)
+    # Keep a field label and its value together when a row fits on one page.
+    # Word can still flow a row that is taller than an entire page.
+    for row in root.iter(tag('tr')):
+        props = row.find(tag('trPr'))
+        if props is None:
+            props = E.Element(tag('trPr'))
+            row.insert(0, props)
+        if props.find(tag('cantSplit')) is None:
+            # Keep cantSplit before height, header and later row properties.
+            later = {tag(name) for name in ('trHeight', 'tblHeader', 'tblCellSpacing',
+                                            'jc', 'hidden', 'ins', 'del', 'trPrChange')}
+            index = next((i for i, child in enumerate(props) if child.tag in later), len(props))
+            props.insert(index, E.Element(tag('cantSplit')))
+    # Sections previously restarted numbering (including Roman and RSP numbers).
+    for section in root.iter(tag('sectPr')):
+        for numbering in section.findall(tag('pgNumType')):
+            section.remove(numbering)
+
+
+def normalize_header_logo(data):
+    """Use the same 4.73 x 2.71 cm logo geometry as the Cover Note."""
+    return data.replace(b'cx="1722120" cy="986155"', b'cx="1701165" cy="975360"')
+
+
+def remove_automatic_field_update(data):
+    """Avoid Word's update-all-fields prompt; PAGE and NUMPAGES remain fields."""
+    return re.sub(rb'<w:updateFields\b[^>]*(?:/>|>[\s\S]*?</w:updateFields\s*>)', b'', data)
+
 
 def render(p, ae_email, *, annual=True, previous=None, references=None):
     # Draft input can retain unfinished finance and surrounding whitespace. Render the
@@ -182,7 +232,9 @@ def render(p, ae_email, *, annual=True, previous=None, references=None):
         values=document_values(p,annual)
         risk=tables[0]
         first=risk.find('w:tr/w:tc',NS);put(first,'PLACING SLIP\n'+contact)
-        remove=('RETROCEDENT','CONVEYANCE','VESSELS','ADDITIONAL COVERAGES','UNDERLYING LIMITS','SITUATION')
+        remove=('RETROCEDENT','CONVEYANCE','VESSELS','ADDITIONAL COVERAGES','SITUATION')
+        if not p.get('propertyXolRules') or not p.get('propertyXolExcess'):
+            remove += ('UNDERLYING LIMITS',)
         is_cgl=rules.cgl(p) or product_recall_scope(p)
         rename={'INSURED':'ORIGINAL INSURED','LOCATION':'PRINCIPAL ADDRESS' if is_cgl else 'SITUATION'}
         if is_cgl:rename['LIMIT OF LIABILITY']='LIMIT OF INDEMNITY'
@@ -191,13 +243,25 @@ def render(p, ae_email, *, annual=True, previous=None, references=None):
         if product_recall_scope(p):
             recall=p.get('productRecall') or {}
             from .product_recall import ordered_rows
+            # Match the template's blank separator between all risk-detail rows.
+            following = list(risk)[list(risk).index(proto)+1:]
+            spacer = next((r for r in following if r.tag == tag('tr') and not text(r).strip()), None)
             event=insert_row(risk,proto,'COVERED EVENTS','\n'.join(str(r.get('name') or '').strip() for r in ordered_rows(recall.get('events'), 'events') if r.get('selected')),after=proto)
             insert_row(risk,proto,'COVERED LOSS','\n'.join(str(r.get('name') or '').strip() for r in ordered_rows(recall.get('losses'), 'losses') if r.get('selected')),after=event)
+            if spacer is not None:
+                for row in (proto, event):
+                    risk.insert(list(risk).index(row)+1, copy.deepcopy(spacer))
         elif rules.cgl(p):
             from .cgl_risk_details import multi_other, other_items
             coverage='\n'.join(item for x in p.get('coverages') or [] for item in (other_items(p) if x == 'Other' and multi_other(p) else [str(p.get('coveragesOther') or '') if x == 'Other' else x]))
+            following = list(risk)[list(risk).index(proto)+1:]
+            spacer = next((r for r in following if r.tag == tag('tr') and not text(r).strip()), None)
             insert_row(risk,proto,'COVERAGES',coverage,after=proto)
-        if p.get('originalExclusions'):insert_row(risk,proto,'ORIGINAL EXCLUSIONS',original_conditions(p['originalExclusions'], recall=True) if product_recall_scope(p) else p['originalExclusions'])
+            if spacer is not None: risk.insert(list(risk).index(proto)+1, copy.deepcopy(spacer))
+        if p.get('originalExclusions'):
+            spacer = next((r for r in risk.findall('w:tr', NS) if not text(r).strip()), None)
+            if spacer is not None: risk.append(copy.deepcopy(spacer))
+            insert_row(risk,proto,'ORIGINAL EXCLUSIONS',original_conditions(p['originalExclusions'], recall=True) if product_recall_scope(p) else p['originalExclusions'])
         info=tables[1]; children=list(info); start=next(i for i,r in enumerate(children) if 'FOR Property Placement'==text(r)); split=next(i for i,r in enumerate(children) if text(r)=='FOR Commercial General Liability & Products Liability Placement')
         remove_rows=children[start:split] if is_cgl else children[split:]
         for r in remove_rows:info.remove(r)
@@ -211,6 +275,9 @@ def render(p, ae_email, *, annual=True, previous=None, references=None):
                 if r.get('locationIndex')==index:sums.append(f'Location {index+1} | {r.get("category", "")} | {money(r.get("amount"),p.get("currency"))}')
         sums += [f'{r.get("category", "")} | {money(r.get("amount"),p.get("currency"))}' for r in p.get('sumInsured') or [] if r.get('locationIndex') is None]
         sums.append('Total | '+money(sum(float(r.get('amount') or 0) for r in p.get('sumInsured') or []),p.get('currency')))
+        equipment = p.get('classOfBusiness') == 'Electronic Equipment'
+        if equipment:
+            sums = [f'{r.get("name", "")} | {"Not Covered" if r.get("notCovered") else money(r.get("amount"), p.get("currency"))}' for r in p.get('equipmentCoverage') or []]
         iv={'OCCUPATION':p.get('occupation'),'CONSTRUCTION':p.get('construction'),'BREAKFOWN OF SUM INSURED':'\n'.join(sums),
             'LOSS RECORD':loss_text(p),'SPECIAL AGREEMENT':p.get('specialAgreement') or None,
             'POLICY FORM':ci.get('policyForm'),'RETROACTIVE DATE':retroactive_text(ci) or None,
@@ -219,7 +286,9 @@ def render(p, ae_email, *, annual=True, previous=None, references=None):
             'INSURED’S BUSINESS':rules.business_text(ci),'INSURED’S PRODUCTS':ci.get('insuredProducts'),'ESTIMATED TURNOVER':turnover,'INSURED’S WEBSITE':ci.get('insuredWebsite') or None}
         from .facility_rules import property_qs_facility
         if property_qs_facility(p) or (is_cgl and ci.get('specialAgreementApplies')!='applicable'):iv['SPECIAL AGREEMENT']=None
-        replace_rows(info,iv,{'BREAKFOWN OF SUM INSURED':'BREAKDOWN OF SUM INSURED'})
+        if equipment:
+            iv['CONSTRUCTION'] = None
+        replace_rows(info,iv,{'BREAKFOWN OF SUM INSURED':'COVERAGE & SUM INSURED' if equipment else 'BREAKDOWN OF SUM INSURED'})
         for table in tables[2:]:replace_rows(table,values)
         # Signing page always has empty Written/Signed Lines and current year.
         for n in tables[-2].iter(tag('t')):
@@ -229,10 +298,18 @@ def render(p, ae_email, *, annual=True, previous=None, references=None):
             if 'xx.xx%' in value:put(cell,value.replace('xx.xx%',''))
         # Template signing-page data table is filled separately.
         replace_rows(tables[-3],values)
+    normalize_document_typography(root)
+    common_footer = (Path(__file__).parent/'templates'/'common-footer.xml').read_bytes()
     output=io.BytesIO()
     with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as dest:
         for name in package.namelist():
             data=E.tostring(root,encoding='utf-8',xml_declaration=True) if name=='word/document.xml' else package.read(name)
+            if re.fullmatch(r'word/footer\d+\.xml', name):
+                data = common_footer
+            elif re.fullmatch(r'word/header\d+\.xml', name):
+                data = normalize_header_logo(data)
+            elif name == 'word/settings.xml':
+                data = remove_automatic_field_update(data)
             if name == 'word/document.xml':
                 extras = ''.join(f' xmlns:{prefix}="{uri}"' for prefix,uri in namespace_defs if ('xmlns:'+prefix+'=').encode() not in data)
                 if extras: data = data.replace(b'<w:document', b'<w:document'+extras.encode(), 1)

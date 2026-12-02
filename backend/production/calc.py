@@ -153,7 +153,7 @@ def installment_allocations(case_data, periods_list=None):
     if property_enabled(case_data):
         return [{"id":r["id"] if get(case_data,"installmentEnabled") else "FULL",
                  "performanceMonth":r.get("performanceMonth", base_month(case_data)),
-                 "ratio":number_or_zero(r.get("weight"))/total_premium if total_premium and get(case_data,"installmentEnabled") else 1,
+                 "ratio":number_or_zero(r.get("weight"))/100 if get(case_data,'parentTwRef') and get(case_data,'installmentEnabled') else number_or_zero(r.get("weight"))/total_premium if total_premium and get(case_data,"installmentEnabled") else 1,
                  "income":r["t3"]} for r in (property_periods(case_data) if periods_list is None else periods_list)]
     from cases.oversea import enabled as oversea_enabled, periods as oversea_periods, premium_period_amounts
     if oversea_enabled(case_data):
@@ -169,7 +169,7 @@ def installment_allocations(case_data, periods_list=None):
     source = source if is_array(source) else []
     rows = []
     for index, row in enumerate(source):
-        if total_premium == 0:
+        if total_premium == 0 or get(case_data,'parentTwRef'):
             ratio = number_or_zero(get(row, "ratio")) / 100
         else:
             ratio = number_or_zero(get(row, "premium")) / total_premium

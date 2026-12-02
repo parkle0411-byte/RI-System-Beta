@@ -1,5 +1,6 @@
 from .facility_selection import selection_issues as facility_selection_issues
 from .cgl_information import is_standard_cgl, information_issues
+from .cgl_xol import scope as cgl_xol_scope, issues as cgl_xol_issues
 from .cgl_qs import scope as cgl_qs_scope, number as cgl_number
 from .cgl_risk_details import type_issues, underlying_issues, liability_limit_label, risk_details_issues
 """Word-only Cover Note, Debit Note and Endorsement generation authorization.
@@ -94,8 +95,11 @@ def _endorsement_note_error(case, payload, kind):
         return _error(409, "endorsement_return_premium", "This endorsement returns premium. Generate a Credit Note instead.")
     if kind == "credit" and premium > 0:
         return _error(409, "endorsement_additional_premium", "This endorsement adds premium. Generate a Debit Note instead.")
-    if kind == "credit" and _text(payload, "currency").upper() != "TWD":
-        return _error(409, "credit_currency_unsupported", "Credit Note generation is available only for TWD. The template for other currencies is pending confirmation.")
+    if kind == "credit" and _text(payload, "currency").upper() not in ("TWD", "USD"):
+        return _error(409, "credit_currency_unsupported", "Credit Note generation is available only for TWD and USD.")
+    from .property_original import enabled as accounting_enabled, totals
+    if accounting_enabled(payload) and totals(payload)['leg1'] == 0:
+        return _error(409, 'endorsement_note_zero_net', 'The net amount for this Note is 0, so no document is generated.')
     if get(payload, "installmentEnabled") is not True:
         if not _valid_installment_base_date(get(payload, "endoEffectiveDate")):
             return _error(409, "endorsement_effective_date_required", "Complete the endorsement Effective Date before generating this document.")
@@ -141,6 +145,8 @@ def _check_case_base(request, body):
             return None, kind, _error(409, "debit_requires_tw_ref", "Debit Note is only available after Announce assigns a TW Reference.")
         return None, kind, _error(404, "case_not_found", "Case was not found.")
     payload = case.payload if isinstance(case.payload, dict) else {}
+    if cgl_xol_scope(payload) and (case.status not in ('posted','closed') or not case.tw_ref):
+        return None, kind, _error(409, 'cgl_xol_requires_announce', 'Generate this document after the case has been Announced.')
     from .oversea import enabled as oversea_enabled
     if oversea_enabled(payload):
         return None, kind, _error(409, 'oversea_documents_unavailable', 'Document generation is not available for Oversea Business.')
@@ -232,17 +238,23 @@ def _check_case_base(request, body):
         return None, kind, _error(409, "interest_required", "Complete Interest in the case before generating a Cover Note.")
     if kind == "cover" and not _text(payload, "limitOfLiability"):
         return None, kind, _error(409, "limit_of_liability_required", f"Complete {liability_limit_label(payload)} in the case before generating a Cover Note.")
-    if kind == "cover" and (underlying_issues(payload) or (_text(payload, "reinsuranceStructure") == "XOL" and not _text(payload, "underlyingLimits"))):
+    if kind == 'cover' and cgl_xol_scope(payload):
+        issues = cgl_xol_issues(payload)
+        if issues:
+            return None, kind, _error(409, 'cgl_xol_terms_required', '; '.join(x['label'] for x in issues))
+        if not _text(payload, 'originalExclusions') or not _text(payload, 'originalConditions'):
+            return None, kind, _error(409, 'cgl_original_terms_required', 'Complete Original Exclusions and Original Conditions before generating a Cover Note.')
+    if kind == "cover" and payload.get('propertyXolRules') != 'property-xol-v1' and not cgl_xol_scope(payload) and (underlying_issues(payload) or (_text(payload, "reinsuranceStructure") == "XOL" and not _text(payload, "underlyingLimits"))):
         return None, kind, _error(409, "underlying_limits_required", "Complete Underlying Limits in the case before generating a Cover Note.")
-    if kind == "cover" and _text(payload, "reinsuranceStructure") in ("QS", "XOL") and not _text(payload, "deductibles"):
+    if kind == "cover" and not cgl_xol_scope(payload) and _text(payload, "reinsuranceStructure") in ("QS", "XOL") and not _text(payload, "deductibles"):
         return None, kind, _error(409, "deductibles_required", "Complete Deductibles in the case before generating a Cover Note.")
     if kind == "cover" and _text(payload, "reinsuranceStructure") in ("QS", "XOL") and not all_facility(payload) and not _text(payload, "reinsuredRetention"):
         return None, kind, _error(409, "reinsured_retention_required", "Complete Reinsured’s Retention in the case before generating a Cover Note.")
     if kind == "cover" and _text(payload, "reinsuranceStructure") in ("QS", "XOL"):
         situations = get(payload, "situations")
-        if not isinstance(situations, list) or not situations or any(not isinstance(row, dict) or not _text(row, "address") for row in situations):
+        if not cgl_xol_scope(payload) and (not isinstance(situations, list) or not situations or any(not isinstance(row, dict) or not _text(row, "address") for row in situations)):
             return None, kind, _error(409, "situation_address_required", "Complete Principal Address in the case before generating a Cover Note." if is_standard_cgl(payload) else "Complete Risk Address for every Situation in the case before generating a Cover Note.")
-        if any(not (cgl_qs_scope(payload) and not _text(row,"postcode")) and not (property_postcode.fullmatch(_text(row,"postcode")) if property_scope(payload) or stp_scope(payload) else re.fullmatch(r"[0-9]{3,6}", _text(row, "postcode"))) for row in situations):
+        if any(not ((cgl_qs_scope(payload) or cgl_xol_scope(payload)) and not _text(row,"postcode")) and not (property_postcode.fullmatch(_text(row,"postcode")) if property_scope(payload) or stp_scope(payload) else re.fullmatch(r"[0-9]{3,6}", _text(row, "postcode"))) for row in (situations or [])):
             return None, kind, _error(409, "situation_postcode_required", "Complete a 3–6 digit Postcode for every Principal Address in the case before generating a Cover Note." if is_standard_cgl(payload) else "Complete a 3–6 digit Postcode for every Situation in the case before generating a Cover Note.")
     if kind in ("cover", "debit") and _text(payload, "reinsuranceStructure") in ("QS", "XOL") and not _text(payload, "originalPremium"):
         return None, kind, _error(409, "original_premium_required", "Complete 100% Premium in the case before generating a Cover Note or Debit Note.")
@@ -250,15 +262,15 @@ def _check_case_base(request, body):
         reinsurers = get(payload, "reinsurers")
         if not isinstance(reinsurers, list) or not reinsurers or any(not isinstance(row, dict) or not _text(row, "sharePct") for row in reinsurers):
             return None, kind, _error(409, "order_hereon_required", "Add at least one Reinsurer and complete Order hereon for every Reinsurer in the case before generating a Cover Note or Debit Note.")
-    if kind == "cover" and not is_standard_cgl(payload) and not stp_scope(payload) and _text(payload, "reinsuranceStructure") in ("QS", "XOL"):
+    if kind == "cover" and not is_standard_cgl(payload) and not stp_scope(payload) and payload.get("classOfBusiness") != "Electronic Equipment" and _text(payload, "reinsuranceStructure") in ("QS", "XOL"):
         sums = get(payload, "sumInsured")
         if not isinstance(sums, list) or not sums or any(not isinstance(row, dict) or not _text(row, "category") for row in sums):
             return None, kind, _error(409, "sum_insured_name_required", "Add at least one Sum Insured entry and complete Interest insured for every entry before generating a Cover Note.")
-    if kind == "cover" and not is_standard_cgl(payload) and not stp_scope(payload) and _text(payload, "reinsuranceStructure") in ("QS", "XOL"):
+    if kind == "cover" and not is_standard_cgl(payload) and not stp_scope(payload) and payload.get("classOfBusiness") != "Electronic Equipment" and _text(payload, "reinsuranceStructure") in ("QS", "XOL"):
         sums = get(payload, "sumInsured")
         if any(not js_is_finite(js_to_number(get(row, "amount"))) or js_to_number(get(row, "amount")) <= 0 for row in sums):
             return None, kind, _error(409, "sum_insured_amount_required", "Enter an Amount greater than 0 for every Sum Insured entry before generating a Cover Note.")
-    if kind == "cover" and not is_standard_cgl(payload) and not stp_scope(payload) and _text(payload, "reinsuranceStructure") in ("QS", "XOL"):
+    if kind == "cover" and not is_standard_cgl(payload) and not stp_scope(payload) and payload.get("classOfBusiness") != "Electronic Equipment" and _text(payload, "reinsuranceStructure") in ("QS", "XOL"):
         issues = placement_issues(payload)
         if any(issue["kind"] == "location" for issue in issues):
             return None, kind, _error(409, "sum_insured_locations_required", "Assign every Sum Insured entry to a valid Location and add at least one entry for every Location before generating a Cover Note.")
@@ -311,6 +323,10 @@ def _check_case_base(request, body):
         return None, kind, _error(409, "debit_bank_currency_unsupported", 'Debit Note generation is available only for USD and TWD. The receiving bank account for other currencies is pending confirmation.')
     if cgl_qs_scope(payload):
         if kind == 'cover':
+            if not _text(payload, 'originalExclusions'):
+                return None, kind, _error(409, 'cgl_original_exclusions_required', 'Complete Original Exclusions before generating a Cover Note.')
+            if not _text(payload, 'originalConditions'):
+                return None, kind, _error(409, 'cgl_original_conditions_required', 'Complete Original Conditions before generating a Cover Note.')
             if cgl_number(payload.get('limitOfLiability')) is None or cgl_number(payload.get('limitOfLiability')) <= 0:
                 return None, kind, _error(409, 'cgl_limit_positive', 'Limit of Indemnity must be greater than 0.')
             if any(cgl_number(r.get('lossPaid')) is None or cgl_number(r.get('lossPaid')) <= 0 for r in payload.get('lossRecord') or []):
@@ -336,14 +352,25 @@ class DocumentGenerationLogView(NoStoreMixin, APIView):
     permission_map = {"POST": "documents.read"}
 
     def post(self, request):
+        from django.db import transaction
+        from .reference_leases import enforce_case_lease
+        body = request.data if isinstance(request.data, dict) else {}
+        case, _, error = _check_case(request, body)
+        if error:
+            return error
+        with transaction.atomic():
+            enforce_case_lease(request, case)
+            return self._post_locked(request)
+
+    def _post_locked(self, request):
         body = request.data if isinstance(request.data, dict) else {}
         if _text(body, "format") != "docx":
             return _error(400, "invalid_document_format", "Only Word (docx) generation is available.")
         case, kind, err = _check_case(request, body)
         if err:
             return err
-        from .qs_documents import scope as qs_document_scope
-        if qs_document_scope(case.payload, kind):
+        from .qs_documents import storage_scope
+        if storage_scope(case.payload, kind):
             if body.get("saveWorkflow") != 1:
                 return _error(409, "document_client_refresh_required", "Refresh the page to use the latest Word generation and saving workflow.")
             if type(body.get("rowVersion")) is not int or body.get("rowVersion") != case.row_version:

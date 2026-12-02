@@ -14,10 +14,12 @@ def selection_issues(payload):
         return []
     rows = payload.get("reinsurers")
     if not isinstance(rows, list):
-        return []
+        rows = []
     klass = str(payload.get("classOfBusiness") or "").strip().casefold()
     structure = str(payload.get("reinsuranceStructure") or "").strip().upper()
     issues = []
+    if klass == 'electronic equipment' and structure and structure not in ('QS', 'FACULTATIVE'):
+        issues.append({'field': 'reinsuranceStructure', 'label': 'Electronic Equipment requires Quota Share.'})
     for index, row in enumerate(rows):
         if not isinstance(row, dict):
             continue
@@ -29,12 +31,13 @@ def selection_issues(payload):
             issues.append({"field": f"reinsurers.{index}.name", "label": f"Reinsurer {index + 1}: Facility is not available for Stock Throughput."})
             continue
         for target, label, allowed in RULES:
-            if name == target.casefold() and klass not in [c.casefold() for c in allowed]:
+            if name == target.casefold() and klass not in [c.casefold() for c in allowed] and not (klass == 'electronic equipment' and 'Property' in allowed):
+                allowed = (*allowed, 'Electronic Equipment') if 'Property' in allowed else allowed
                 issues.append({"field": f"reinsurers.{index}.name",
                                "label": f"Reinsurer {index + 1}: {label} is available only for {' or '.join(allowed)}."})
                 break
-            if name == target.casefold() and target == SWISS_NAME and klass == 'commercial general liability' and structure != 'QS':
+            if name == target.casefold() and target == SWISS_NAME and klass == 'commercial general liability' and structure not in ('QS', 'XOL'):
                 issues.append({"field": "reinsuranceStructure",
-                               "label": f"Reinsurer {index + 1}: Swiss Re CGL Facility is available only for Quota Share (QS)."})
+                               "label": f"Reinsurer {index + 1}: Swiss Re CGL Facility is available only for Quota Share or Excess of Loss."})
                 break
     return issues

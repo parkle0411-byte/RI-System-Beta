@@ -70,6 +70,8 @@ class FacilityDeclarationsView(NoStoreMixin, APIView):
             facility = visible_cases(request.ri_principal).select_for_update().filter(case_uid=uid, reinsurance_structure='FACILITY').first()
             if facility is None:
                 return error(404, 'facility_not_found', 'Facility was not found.')
+            from .reference_leases import enforce_case_lease
+            enforce_case_lease(request, facility)
             if facility.status not in ('posted', 'closed'):
                 return error(409, 'facility_not_announced', 'The Facility must be Announced first.')
             queryset = FacilityDeclaration.objects.select_for_update().filter(facility=facility)
@@ -240,6 +242,8 @@ class FacilityDeclarationAnnounceView(NoStoreMixin, APIView):
             facility = visible_cases(request.ri_principal).select_for_update().filter(case_uid=facility_uid, reinsurance_structure='FACILITY').first()
             if not facility:
                 return error(404, 'facility_not_found', 'Facility was not found.')
+            from .reference_leases import enforce_case_lease
+            enforce_case_lease(request, facility)
             if facility.status not in ('posted', 'closed') or not facility.tw_ref:
                 return error(409, 'facility_not_announced', 'The Facility must be Announced first.')
             current = FacilityDeclaration.objects.select_for_update().select_related('facility').filter(

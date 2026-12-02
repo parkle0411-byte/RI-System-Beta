@@ -42,3 +42,23 @@ class FinanceReconciliationBatchAdmin(ReadOnlyModelAdmin):
     list_display = ('id', 'review_date', 'currency', 'party_name', 'status', 'created_by_name', 'created_at')
     list_filter = ('status', 'currency')
     search_fields = ('reference', 'party_name')
+
+
+from .models import (CaseWorkspaceLease, ReferenceCollection, ReferenceCollectionLease,
+                     ReferenceDocument, ReferenceDocumentEvent, ReferenceDocumentVersion,
+                     ReferenceLineageReview, ReferenceMissingFile, ReferenceUploadBatch,
+                     ReferenceUploadItem, ReferenceYearLink)
+
+
+class ReferenceLeaseAdmin(ReadOnlyModelAdmin):
+    def get_fields(self, request, obj=None):
+        return [field for field in super().get_fields(request, obj) if field != 'token_hash']
+
+
+for lease_model in (CaseWorkspaceLease, ReferenceCollectionLease):
+    admin.site.register(lease_model, ReferenceLeaseAdmin)
+
+for reference_model in (ReferenceCollection, ReferenceYearLink, ReferenceDocument, ReferenceDocumentVersion,
+                        ReferenceDocumentEvent, ReferenceLineageReview, ReferenceMissingFile,
+                        ReferenceUploadBatch, ReferenceUploadItem):
+    admin.site.register(reference_model, ReadOnlyModelAdmin)

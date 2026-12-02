@@ -143,8 +143,8 @@ class CaseDocumentsView(NoStoreMixin, APIView):
             response["Content-Disposition"] = docs.content_disposition(document.filename)
             return response
         from .generated_document_views import generated_state
-        from .qs_documents import scope as qs_document_scope
-        generated = generated_state(case) if qs_document_scope(_payload(case)) else {}
+        from .qs_documents import storage_scope
+        generated = generated_state(case) if storage_scope(_payload(case)) else {}
         return Response({**_state(case), "displayVersion": DISPLAY_VERSION, "files": _rows(case), **generated})
 
     # ---- 勾選 ----
@@ -159,6 +159,8 @@ class CaseDocumentsView(NoStoreMixin, APIView):
         selected = body.get("selected") is True
         with transaction.atomic():
             case = Case.objects.select_for_update().get(pk=case.pk)
+            from .reference_leases import enforce_case_lease
+            enforce_case_lease(request, case)
             document = _find_file(case, file_id, lock=True)
             if document is None:
                 return _error(404, "file_not_found", "File was not found for this case.")
@@ -186,6 +188,8 @@ class CaseDocumentsView(NoStoreMixin, APIView):
             return _error(400, "invalid_file_id", "Invalid file ID.")
         with transaction.atomic():
             locked_case = Case.objects.select_for_update().get(pk=case.pk)
+            from .reference_leases import enforce_case_lease
+            enforce_case_lease(request, locked_case)
             document = _find_file(locked_case, file_id, lock=True)
             if document is None:
                 return _error(404, "file_not_found", "File was not found for this case.")
@@ -244,6 +248,8 @@ class CaseDocumentsView(NoStoreMixin, APIView):
         try:
             with transaction.atomic():
                 Case.objects.select_for_update().filter(pk=case.pk).first()  # 同一個案件的上傳依序處理（50 份上限）
+                from .reference_leases import enforce_case_lease
+                enforce_case_lease(request, case)
                 if CaseDocument.objects.filter(case=case).exclude(kind__in=GENERATED_KINDS).count() >= MAX_DOCUMENTS_PER_CASE:
                     return _error(400, "document_limit", "This case already has 50 stored documents.")
                 storage.put(storage_key, data)

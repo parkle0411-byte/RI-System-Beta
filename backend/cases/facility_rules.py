@@ -10,12 +10,12 @@ def fixed_interest(payload):
     if not isinstance(payload, dict) or not all_facility(payload):
         return ''
     klass = str(payload.get('classOfBusiness') or '').strip().casefold()
-    return PROPERTY_INTEREST if klass == 'property' else CGL_INTEREST if klass == 'commercial general liability' else ''
+    return PROPERTY_INTEREST if klass in ('property', 'electronic equipment') else CGL_INTEREST if klass == 'commercial general liability' else ''
 
 
 def property_qs_facility(payload):
     return (isinstance(payload, dict) and all_facility(payload)
-            and str(payload.get('classOfBusiness') or '').strip().casefold() == 'property'
+            and str(payload.get('classOfBusiness') or '').strip().casefold() in ('property', 'electronic equipment')
             and str(payload.get('reinsuranceStructure') or '').strip().upper() == 'QS')
 
 

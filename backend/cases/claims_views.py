@@ -14,9 +14,7 @@ record_payment 會立刻產生 Claim Leg 1/2 交易（payload.transactions），
   - 每次寫入補寫 Snapshot。
 仍然不同的只有並行控制的寫法：VM 先鎖根案件列再檢查、寫入；Alpha 是事後以「除以零」檢查版本（結果相同）。
 """
-import re
 import uuid
-from datetime import date
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -27,6 +25,7 @@ from coordination.services import PRODUCTION_SOURCES, serialized
 from audit.services import record_audit, record_snapshot, request_id_from
 from ri_system.authz import NoStoreMixin, RIPermission, actor_from
 
+from .calendar_dates import is_calendar_date
 from .calc.accounting import build_claim_payment_transactions
 from .calc.jsnum import (
     UNDEFINED, get, is_array, is_nullish, js_is_finite, js_is_integer, js_max, js_or, js_slice, js_string_to_number,
@@ -37,7 +36,6 @@ from .models import Case
 ACTIONS = ("create_claim", "update_reserve", "update_loss_date", "update_cause", "update_currency", "record_payment", "correct_payment")
 AUDIT_ACTIONS = {"create_claim": "create_claim", "update_reserve": "update_claim_reserve", "update_loss_date": "update_claim_loss_date", "update_cause": "update_claim_cause", "update_currency": "update_claim_currency", "record_payment": "record_claim_payment", "correct_payment": "correct_claim_payment"}
 SNAPSHOT_REASONS = {"create_claim": "claim_created", "update_reserve": "claim_reserve_updated", "update_loss_date": "claim_loss_date_updated", "update_cause": "claim_cause_updated", "update_currency": "claim_currency_updated", "record_payment": "claim_payment_recorded", "correct_payment": "claim_payment_corrected"}
-_DATE_SHAPE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 
 
 def _error(status, code, message, **extra):
@@ -56,16 +54,6 @@ def _parse_amount(value):
     """
     number = js_string_to_number(("" if is_nullish(value) else js_to_string(value)).replace(",", ""))
     return number if js_is_finite(number) else None
-
-
-def _real_date(value):
-    if not isinstance(value, str) or not _DATE_SHAPE.match(value):
-        return False
-    try:
-        date.fromisoformat(value)
-    except ValueError:
-        return False
-    return True
 
 
 def _payload(case):
@@ -108,7 +96,7 @@ def _split_source(root, chain, loss_date=None):
         data = _payload(case)
         effective = data.get('endoEffectiveDate') if case.parent_case_id else data.get('policyFrom')
         expiry = data.get('policyTo')
-        if _real_date(effective) and effective <= loss_date and (not _real_date(expiry) or loss_date <= expiry):
+        if is_calendar_date(effective) and effective <= loss_date and (not is_calendar_date(expiry) or loss_date <= expiry):
             candidates.append((effective, case.pk, case))
     if not candidates:
         raise ValueError('No effective policy or endorsement applies on this Date of Loss. Confirm the case dates.')
@@ -200,6 +188,8 @@ class ClaimsView(NoStoreMixin, APIView):
         if state is None:
             return _error(404, "root_case_not_found", "The root case was not found.")
         root, chain = state
+        from .reference_leases import enforce_case_lease
+        enforce_case_lease(request, selected)
         from .oversea import enabled as oversea_enabled
         if oversea_enabled(root.payload):
             return _error(409, 'oversea_claims_unavailable', 'Oversea Business supports T3 brokerage only.')
@@ -227,7 +217,7 @@ class ClaimsView(NoStoreMixin, APIView):
             if multi_currency_scope(payload) and chosen_currency not in CURRENCIES:
                 return _error(400, 'invalid_claim_currency', 'Select an available Claim currency.')
             date_of_loss = clean_text(get(data, "dateOfLoss"), 20)
-            if not _real_date(date_of_loss):
+            if not is_calendar_date(date_of_loss):
                 return _error(400, "invalid_date_of_loss", "Enter the Date of Loss as a valid date (YYYY-MM-DD).")
             reserve = _parse_amount(get(data, "outstandingReserve"))
             if reserve is None or reserve <= 0:
@@ -296,7 +286,7 @@ class ClaimsView(NoStoreMixin, APIView):
             elif action == "update_loss_date":
                 new_date = clean_text(body.get("dateOfLoss"), 20)
                 reason = clean_text(body.get("reason"), 1000)
-                if not _real_date(new_date):
+                if not is_calendar_date(new_date):
                     return _error(400, "invalid_date_of_loss", "Enter the Date of Loss as a valid date (YYYY-MM-DD).")
                 if not reason:
                     return _error(400, "correction_reason_required", "Enter the reason for changing the Date of Loss.")
@@ -342,7 +332,7 @@ class ClaimsView(NoStoreMixin, APIView):
                 if not amount or not js_is_finite(amount):
                     return _error(400, "payment_amount_required", "Enter a non-zero payment amount.")
                 payment_date = clean_text(get(data, "date"), 20)
-                if not _real_date(payment_date):
+                if not is_calendar_date(payment_date):
                     return _error(400, "invalid_payment_date", "Enter the payment date as a valid date (YYYY-MM-DD).")
                 claim["payments"] = claim["payments"] if is_array(claim.get("payments")) else []
                 created_at = timezone.now().isoformat()

@@ -59,7 +59,9 @@ try:
             check(role+' legacy read scope',r.status_code==(403 if role=='viewer' else 200),r.content[:200])
             if role!='viewer':
                 detail=c.get('/api/legacy?id='+str(t.uid)).json()
-                check(role+' has no transaction write permission',not any(detail['permissions'].values()))
+                # 2026-12-02 stage 1: business roles may correct non-financial fields; nothing else is writable.
+                check(role+' has no transaction write permission',not any(v for k,v in detail['permissions'].items() if k!='editFields')
+                      and detail['permissions']['editFields']==(role in ('admin','sales','general_manager')),detail['permissions'])
                 for method in ('patch','delete'):
                     r=getattr(c,method)('/api/legacy',json.dumps(dict(id=str(t.uid),version=t.version,action='confirm',data={'brokerage':9999})),content_type='application/json')
                     check(role+' cannot '+method+' a legacy transaction',r.status_code==403,r.content[:200])

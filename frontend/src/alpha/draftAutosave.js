@@ -2,7 +2,7 @@ import { ref, nextTick, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 
 // A single serial writer owns rowVersion. Failed writes retain the editor.
-export function useDraftAutosave({ enabled, snapshot, identity, save, applied }) {
+export function useDraftAutosave({ enabled, snapshot, identity, save, applied, externalRouteGuard = false }) {
   const message = ref(''), error = ref('')
   let baseline = '', intent = false, changed = false, epoch = 0, flight = null, requested = false, timer = null
   let interactionBaseline = ''
@@ -63,7 +63,7 @@ export function useDraftAutosave({ enabled, snapshot, identity, save, applied })
     if (enabled.value && (changed || intent && signature()!==baseline)) { event.preventDefault();event.returnValue='' }
   }
   window.addEventListener('beforeunload',beforeUnload)
-  onBeforeRouteLeave(async () => !enabled.value || !intent || await flush(true))
+  onBeforeRouteLeave(async () => externalRouteGuard || !enabled.value || !intent || await flush(true))
   onBeforeUnmount(() => { clearTimeout(timer);window.removeEventListener('beforeunload',beforeUnload);epoch++ })
-  return { message,error,reset,touch,blur,flush }
+  return { message,error,reset,touch,blur,flush, isDirty: () => signature() !== baseline }
 }

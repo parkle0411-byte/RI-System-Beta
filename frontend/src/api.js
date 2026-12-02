@@ -14,6 +14,19 @@ export class ApiError extends Error {
 let onSessionResponse = () => {}
 export function setSessionResponseHandler(fn) { onSessionResponse = fn }
 
+// Tokens are scoped to the current browser tab and held only in memory.
+let workspaceLeaseTokens = { caseToken: '', referenceToken: '' }
+let onWorkspaceLeaseLost = () => {}
+export function setWorkspaceLeaseLostHandler(handler) { onWorkspaceLeaseLost = handler || (() => {}) }
+export function setWorkspaceLeaseTokens(tokens = {}) {
+  workspaceLeaseTokens = { caseToken: tokens.caseToken || '', referenceToken: tokens.referenceToken || '' }
+}
+function addWorkspaceLeaseHeaders(url, headers) {
+  if (typeof url !== 'string' || !url.startsWith('/api/')) return
+  if (workspaceLeaseTokens.caseToken) headers['X-Case-Lease'] = workspaceLeaseTokens.caseToken
+  if (workspaceLeaseTokens.referenceToken) headers['X-Reference-Lease'] = workspaceLeaseTokens.referenceToken
+}
+
 function observeSession(response) {
   const id = response.headers.get("X-RI-Session-Id")
   if (!id) return
@@ -49,6 +62,7 @@ async function csrfToken() {
 
 export async function api(url, { method = 'GET', body, quiet401 = false, keepalive = false } = {}) {
   const headers = { Accept: 'application/json' }
+  addWorkspaceLeaseHeaders(url, headers)
   const init = { method, headers, credentials: 'same-origin', cache: 'no-store', keepalive }
   if (method !== 'GET' && method !== 'HEAD') {
     headers['Content-Type'] = 'application/json'
@@ -64,6 +78,8 @@ export async function api(url, { method = 'GET', body, quiet401 = false, keepali
     data = null
   }
   if (!res.ok) {
+    if (data?.error === 'case_lease_lost') onWorkspaceLeaseLost('case', headers['X-Case-Lease'])
+    if (data?.error === 'lease_lost') onWorkspaceLeaseLost('reference', headers['X-Reference-Lease'])
     if (res.status === 401 && !quiet401) onUnauthorized(data && (data.error || data.code))
     if (res.status === 403 && data && data.error === 'PASSWORD_CHANGE_REQUIRED') onPasswordChangeRequired()
     const message =
@@ -80,9 +96,15 @@ export async function api(url, { method = 'GET', body, quiet401 = false, keepali
 export async function apiFetch(url, options = {}) {
   const method = (options.method || 'GET').toUpperCase()
   const headers = { ...(options.headers || {}) }
+  addWorkspaceLeaseHeaders(url, headers)
   if (method !== 'GET' && method !== 'HEAD') headers['X-CSRFToken'] = await csrfToken()
   const response = await fetch(url, { cache: 'no-store', ...options, method, headers, credentials: 'same-origin' })
   observeSession(response)
+  if (response.status === 409) {
+    const body = await response.clone().json().catch(() => null)
+    if (body?.error === 'case_lease_lost') onWorkspaceLeaseLost('case', headers['X-Case-Lease'])
+    if (body?.error === 'lease_lost') onWorkspaceLeaseLost('reference', headers['X-Reference-Lease'])
+  }
   if (response.status === 401) {
     const body = await response.clone().json().catch(() => null)
     onUnauthorized(body && (body.error || body.code))

@@ -16,14 +16,14 @@ reinsuranceStructure policyFrom policyFromTime policyTo policyToTime currency
 originalPremium riCommPct taxPct paymentTermsDays installmentEnabled
 performanceInstallments splitEnabled splitParties reinsurers sumInsured
 lossAdvisedDate lossRecordYears lossRecord lossRecordText interest
-limitOfLiability aggregateLimit cglAggregateMode underlyingLimits subLimits deductibles
+limitOfLiability propertyXolExcess aggregateLimit cglAggregateMode underlyingLimits subLimits deductibles
 reinsuredRetention reinstatementProvisions indemnityPeriod originalExclusions
 basisOfValuation basisOfValuationOther originalConditions expressWarranties
 conditionsPrecedent subjectivities occupation construction lossPayee notices
 specialAgreement ae newOrRenew exchRate remark statementNo coverages
 coveragesOther coveragesOtherItems selfInsuredRetention cglInformation cglAnnual manualClauses
 clauseDetails clauses autoClauses endoEffectiveDate endoTypes endoText coReinsuranceWarranty constructionSelections constructionLegacyText constructionLegacyConfirmed constructionSelectionVersion conveyance voyage attachmentTermination geographicalScope storage stpPremiumRate stpWebsite stpTurnoverMode stpTurnover stpHubs'''.split())
-EDITABLE = EDITABLE | frozenset(('productRecall', 'aePersonnelId', 'aeEmail'))
+EDITABLE = EDITABLE | frozenset(('productRecall', 'cglXol', 'aePersonnelId', 'aeEmail', 'equipmentCoverage'))
 
 
 def scope(p, existing=None):
@@ -32,13 +32,15 @@ def scope(p, existing=None):
     if (existing or {}).get('parentTwRef') or p.get('parentTwRef'):
         return str((existing or p).get('reinsuranceStructure') or '').upper() in ('QS', 'XOL')
     from .cgl_information import is_standard_cgl
+    from .property_xol import scope as property_xol_scope
+    if property_xol_scope(p): return True
     if str(p.get('reinsuranceStructure') or '').upper() == 'XOL' and is_standard_cgl(p): return True
     prior = existing if isinstance(existing, dict) else {}
     family = (prior.get('draftInputScope') or (prior.get('classOfBusiness') if prior.get('reinsuranceStructure') == 'QS' else '')) if prior else ''
     structure = str(p.get('reinsuranceStructure') or ('QS' if family else '')).upper()
     if structure != 'QS':
         return False
-    if str(p.get('classOfBusiness') or family or '').strip().casefold() not in ('property', 'commercial general liability', 'stock throughput', 'product recall'):
+    if str(p.get('classOfBusiness') or family or '').strip().casefold() not in ('property', 'commercial general liability', 'stock throughput', 'product recall', 'electronic equipment'):
         return False
     entries = p.get('reinsurers') if isinstance(p.get('reinsurers'), list) else []
     from .swiss_cgl import target as swiss_cgl
@@ -79,9 +81,12 @@ def normalize(p, *, existing=None):
         return {'errors': ['Draft must contain valid JSON.'], 'value': None}
     if len(encoded.encode('utf-16-le', errors='surrogatepass')) // 2 > 250000:
         return {'errors': ['Draft is too large.'], 'value': None}
-    for key in ('situations', 'reinsurers', 'sumInsured', 'lossRecord', 'performanceInstallments', 'splitParties', 'stpTurnover', 'stpHubs'):
+    for key in ('situations', 'reinsurers', 'sumInsured', 'lossRecord', 'performanceInstallments', 'splitParties', 'stpTurnover', 'stpHubs', 'equipmentCoverage'):
         if key in p and (not isinstance(p[key], list) or len(p[key]) > 500):
             return {'errors': [f'{key} must be a list of at most 500 entries.'], 'value': None}
+    xol = p.get('cglXol')
+    if xol is not None and (not isinstance(xol, dict) or not isinstance(xol.get('sublimits', []), list) or len(xol.get('sublimits', [])) > 500 or any(not isinstance(row, dict) for row in xol.get('sublimits', [])) or not isinstance(xol.get('retentions', {}), dict)):
+        return {'errors': ['CGL XOL risk terms have an invalid format.'], 'value': None}
     raw = {k: copy.deepcopy(v) for k, v in p.items() if k in EDITABLE}
     if isinstance(raw.get('coveragesOtherItems'), list):
         raw['coveragesOtherItems'] = [x.strip() if isinstance(x, str) else x for x in raw['coveragesOtherItems']]
@@ -113,7 +118,7 @@ def normalize(p, *, existing=None):
     if 'endoTypes' in raw and (not isinstance(raw['endoTypes'], list) or len(raw['endoTypes']) > 20 or any(not isinstance(v, str) for v in raw['endoTypes'])):
         return {'errors': ['Endorsement types must be a list of at most 20 text entries.'], 'value': None}
     # Do not permit a malformed container to reach a calculator or resolver.
-    for key in ('situations', 'reinsurers', 'sumInsured', 'lossRecord', 'performanceInstallments', 'splitParties', 'stpTurnover', 'stpHubs'):
+    for key in ('situations', 'reinsurers', 'sumInsured', 'lossRecord', 'performanceInstallments', 'splitParties', 'stpTurnover', 'stpHubs', 'equipmentCoverage'):
         if any(not isinstance(r, dict) for r in raw.get(key, [])):
             return {'errors': [f'{key} entries must be objects.'], 'value': None}
     # Missing history is allowed in a draft, but entered values must be valid.

@@ -1,11 +1,12 @@
 import { isStp, stpIssues } from '../alpha/stp'
+import { applyEquipmentType, equipmentCoverageIssues, equipmentCoverageRows } from '../alpha/equipmentCoverage'
 import { overseaEnabled, overseaClasses, overseaIssues } from '../alpha/oversea.js'
 import { initializeConstruction, constructionText, constructionIssues, constructionScope } from '../alpha/construction'
 import { placingRulesEnabled, newCgl, adjustClientIssues, shareClientIssues } from '../alpha/placingRules'
 import { fixedFacilityInterest, propertyQsFacility } from '../alpha/facilityRules'
 import { usesStoredQsWord } from '../alpha/documents/qsWordWorkflow'
 import { facilitySelectionAllowed, facilitySelectionIssues, facilityStructureAllowed } from '../alpha/facilitySelection'
-import { propertyScope, propertyEnabled, propertyPostcode, propertyIssues, fixedCedant } from '../alpha/propertyOriginal'
+import { propertyScope, propertyEnabled, propertyPostcode, propertyIssues, fixedCedant, propertyPeriodAllocate } from '../alpha/propertyOriginal'
 import { propertyQsCurrencyScope, propertyQsCurrencyIssues } from '../alpha/propertyQsCurrency'
 import { premiumInputErrors, premiumPeriodAmounts } from '../alpha/lib/accounting.js'
 import { recallScope, initialRecall, productRecallIssues, productRecallDraftIssues } from '../alpha/productRecall'
@@ -23,12 +24,15 @@ import { claimLossSnapshotIssues } from '../alpha/claimLossSnapshots'
 //   - 產生 Word／PDF 文件的程式尚未移植：產生文件的按鈕停用
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { apiFetch } from '../api'
 import { saveWithInsuredMerge } from '../alpha/insuredMaster'
 import { generateDocx } from '../alpha/documents'
+import { useCaseDocuments } from './useCaseDocuments'
+import { useCaseClaims } from './useCaseClaims'
 import { resolveClauseTitles } from '../alpha/clauseTitles'
-import { auth, can } from '../auth'
+import { auth, can as roleCan } from '../auth'
+import { newPageToken, useWorkspaceLeases } from '../alpha/workspaceLeases'
 import { RICaseCalculations } from '../alpha/caseCalculations'
 import { financialIssues, displayPayload, pendingTotals } from '../alpha/dataIntegrity'
 import {
@@ -43,7 +47,7 @@ import { AUW_FOREIGN_BROKER, displayTwRef, isAuwReinsurer, isPureAuwCase, requir
 import { isAllianzReinsurer, isAllianzTarget, hasAllianz } from '../alpha/allianzFacility'
 import { isGreatAmericanTarget, hasGreatAmerican } from '../alpha/greatAmericanFacility'
 import { isQbeTarget, hasQbe } from '../alpha/qbeFacility'
-import { allSumInsuredFacility, sumLocationIndex, sumInsuredPlacementIssues, mergeFacilitySumItems, sumInsuredLimitWarning } from '../alpha/sumInsured'
+import { allSumInsuredFacility, sumLocationIndex, sumInsuredPlacementIssues, mergeFacilitySumItems, sumInsuredLimitWarning, validSumInsuredAmount } from '../alpha/sumInsured'
 import { transactionNumber } from '../alpha/transactionNumber'
 import { swissCglScope } from '../alpha/swissCgl'
 import { isSwissFacility, isSwissPropertyCase } from '../alpha/swissFacility'
@@ -53,8 +57,8 @@ import { cglQsScope, cglQsIssues, draftFormatIssues } from '../alpha/cglQs'
 import { useDraftAutosave } from '../alpha/draftAutosave'
 import { insuranceIssues, recomputeRenewal, markRenewalPremium } from '../alpha/endorsementRules'
 import { CGL_INTEREST, cglTypePrefix, cglType, cglTypeIssues, cglUnderlyingIssues, liabilityLimitLabel, cglRiskDetailsIssues, cglOtherDraftIssues, CGL_CLAUSE_PRESETS, cglAnnual } from '../alpha/cglRiskDetails'
+import { cglXolScope, cglXolIssues, emptyCglXol } from '../alpha/cglXol'
 
-const MAX_DOCUMENT_BYTES = 30 * 1024 * 1024 // VM：10 MB（Alpha 5 MB）
 const OPEN_SECTIONS = ['risk', 'security', 'terms', 'information', 'occupation', 'sumInsured', 'loss', 'specialAgreement', 'cedantPremium', 'split', 'conditions']
 const headers = {
   cases: { kicker: 'Placement', title: 'Account List', subtitle: 'All outward cases' },
@@ -63,6 +67,11 @@ const headers = {
 }
 
 export function useCaseWorkspace() {
+  const workspaceLeases = useWorkspaceLeases(roleCan)
+  const leaseState = workspaceLeases.state
+  const can = permission => roleCan(permission) && !(
+    ['cases.write', 'cases.announce', 'documents.write'].includes(permission) &&
+    leaseState.caseUid && !leaseState.caseToken && ['case-create', 'case-detail'].includes(activeView.value))
   const activeView = ref('cases')
   const loading = ref(true)
   const saving = ref(false)
@@ -90,17 +99,15 @@ export function useCaseWorkspace() {
   const casePreview = ref(null)
   const caseDetailLoading = ref(false)
   const caseDetailTab = ref('overview')
-  const documentsLoading = ref(false)
-  const documentsSaving = ref(false)
+  const {
+    claimsLoading, claimsSaving, claimsState, claimForm, paymentDialogVisible, paymentForm,
+    createClaim, updateClaimReserve, updateClaimLossDate, updateClaimCause, openClaimPayment, recordClaimPayment,
+    claimTotalPaid, claimCurrencyTotals, loadClaims, resetClaims, claimCurrencyDialogVisible, claimCurrencyForm,
+    openClaimCurrency, saveClaimCurrency,
+  } = useCaseClaims({ selectedCase, refreshSelectedCase })
+  const claimSnapshotSaving = ref(false)
   const documentGenerating = ref('')
-  const caseDocuments = ref([])
-  const generatedWordFiles = ref([])
-  const generatedWordHistory = ref([])
   const generatedWordIssues = ref([])
-  const documentCoverage = ref({ offer: false, required: [], covered: [], missing: [], ready: false, selected: [] })
-  const signedSlipReminder = ref({ complete: false, missing: [], eligibleStatus: false, daysSinceEffective: null, firstReminderOn: '', due: false, today: '', cadenceDays: 7, outboundEnabled: false })
-  const documentForm = reactive({ kind: 'offer', reinsurers: [], file: null })
-  const documentFileList = ref([])
   const caseWorkflow = ref(null)
   const workflowLoading = ref(false)
   const workflowSaving = ref(false)
@@ -130,23 +137,34 @@ export function useCaseWorkspace() {
       draft.performanceInstallments.forEach(period=>{period.paymentTermsDays=90})
     }
   }
-  const keyInScope = p => propertyScope(p) || (cglQsScope(p) || recallScope(p)) && !p.parentTwRef || isStp(p) && !p.parentTwRef
-  const ordinaryDraftScope = p => isStandardCgl(p) && p.reinsuranceStructure === 'XOL' || Boolean(p.parentTwRef && ['QS','XOL'].includes(p.reinsuranceStructure)) || p.reinsuranceStructure === 'QS' && ['Property','Commercial General Liability','Stock Throughput','Product Recall'].includes(p.classOfBusiness) && !p.parentTwRef && (swissCglScope(p) || !(p.reinsurers || []).some(r=>/facility|swiss re asia/i.test(r.name || '')))
+  const keyInScope = p => propertyScope(p) || (cglQsScope(p) || cglXolScope(p) || recallScope(p)) && !p.parentTwRef || isStp(p) && !p.parentTwRef
+  const ordinaryDraftScope = p => p.classOfBusiness === 'Property' && p.reinsuranceStructure === 'XOL' && p.propertyXolRules === 'property-xol-v1' || isStandardCgl(p) && p.reinsuranceStructure === 'XOL' || Boolean(p.parentTwRef && ['QS','XOL'].includes(p.reinsuranceStructure)) || p.reinsuranceStructure === 'QS' && ['Property','Electronic Equipment','Commercial General Liability','Stock Throughput','Product Recall'].includes(p.classOfBusiness) && !p.parentTwRef && (swissCglScope(p) || !(p.reinsurers || []).some(r=>/facility|swiss re asia/i.test(r.name || '')))
   const draftFamily = ref('')
   const relaxedDraft = computed(() => activeView.value === 'case-create' && editingOriginalStatus.value === 'draft' && ordinaryDraftScope({...draft,
     classOfBusiness:draft.classOfBusiness || (editingCaseUid.value ? draftFamily.value : ''),
     reinsuranceStructure:draft.reinsuranceStructure || (editingCaseUid.value && draftFamily.value ? 'QS' : '')}))
+  watch(() => draft.originalPremium, value => {
+    if (draft.propertyXolRules !== 'property-xol-v1' || draft.reinsuranceStructure !== 'XOL' || draft.parentTwRef || value == null || value === '') return
+    for (const row of draft.reinsurers || []) {
+      if (row.premium == null || row.premium === '') row.premium = value
+    }
+  })
   let currencyEdited = false
   let draftCreationKey = clientKey()+clientKey()
+  let draftWorkspaceToken = newPageToken()
+  let draftBaseline = ''
+  const draftSignature = () => JSON.stringify(plainDraft())
   const draftAutosave = useDraftAutosave({
+    externalRouteGuard: true,
     enabled: relaxedDraft,
     snapshot: () => ({...plainDraft(), pendingClause:{...caseClauseDraft}}),
     identity: () => ({caseUid:editingCaseUid.value,rowVersion:editingRowVersion.value}),
     save: async (data,id) => {
       const issue = [...productRecallDraftIssues(data), ...cglOtherDraftIssues(data)][0]
       if (issue) throw new Error(issue.label)
-      const send = async identity => saveWithInsuredMerge('/api/cases', {...identity,case:data,incompleteDraft:true,endorsementUnlocked:endorsementFieldsUnlocked.value,draftKey:draftCreationKey,insuredMasterVersion:editingInsuredMaster.value?.rowVersion}, identity.caseUid ? 'PUT' : 'POST')
+      const send = async identity => saveWithInsuredMerge('/api/cases', {...identity,case:data,incompleteDraft:true,endorsementUnlocked:endorsementFieldsUnlocked.value,draftKey:draftCreationKey,workspaceToken:draftWorkspaceToken,insuredMasterVersion:editingInsuredMaster.value?.rowVersion}, identity.caseUid ? 'PUT' : 'POST')
       let body=await send(id)
+      if(body.workspaceLease)await workspaceLeases.enterCase(body.case.caseUid, body.workspaceLease)
       if(body.recoveredDraft)body=await send({caseUid:body.case.caseUid,rowVersion:body.case.rowVersion})
       return body
     },
@@ -163,12 +181,46 @@ export function useCaseWorkspace() {
   const autosaveTouch = event => {if(activeView.value==='case-create' && editingOriginalStatus.value==='draft')draftAutosave.touch(event)}
   const autosaveBlur = () => draftAutosave.blur()
   const retryAutosave = () => draftAutosave.flush(true)
-  function onCurrencySelected() {currencyEdited=true}
-  watch(() => cglQsScope(draft), enabled => {
-    if (!enabled || isEditing.value || draft.parentTwRef || draft.renewedFromTwRef) return
-    if (!currencyEdited) draft.currency='USD'
+  async function onCurrencySelected(value) {
+    const old = draft.currency
+    if (value === old) return
+    if (cglXolScope(draft) && old && value) {
+      const entries = []
+      const add = (label, amount) => { if (amount !== null && amount !== undefined && String(amount).trim() !== '') entries.push(`${label}: ${old} ${amount}`) }
+      add('Limit of Indemnity', draft.limitOfLiability); add('Underlying Limits', draft.cglXol?.underlyingAmount)
+      ;(draft.cglXol?.sublimits || []).forEach((r,i)=>add(`Sub-Limit ${i+1}`,r.amount))
+      for(const kind of ['Deductible','Self-Insured Retention']) add(kind,draft.cglXol?.retentions?.[kind]?.amount)
+      add('100% Premium',draft.originalPremium)
+      ;(draft.reinsurers || []).forEach((r,i)=>add(`Reinsurer ${i+1} Premium`,r.premium))
+      ;(draft.performanceInstallments || []).forEach((r,i)=>add(`Instalment ${i+1} Premium`,r.premium))
+      if (entries.length) {
+        try { await ElMessageBox.confirm(`Changing currency will clear these amounts:\n\n${entries.join('\n')}`, 'Change currency', {confirmButtonText:'Change and clear',cancelButtonText:'Cancel',type:'warning',customClass:'currency-change-confirm'}) }
+        catch { return }
+        draft.limitOfLiability=null; draft.originalPremium=null
+        if(draft.cglXol) { draft.cglXol.underlyingAmount=null; (draft.cglXol.sublimits||[]).forEach(r=>r.amount=null); for(const kind of ['Deductible','Self-Insured Retention']) if(draft.cglXol.retentions?.[kind]) draft.cglXol.retentions[kind].amount=null }
+        ;(draft.reinsurers||[]).forEach(r=>r.premium=null)
+        ;(draft.performanceInstallments||[]).forEach(r=>r.premium=null)
+      }
+    }
+    currencyEdited=true
+    draft.currency=value || ''
+  }
+  watch(() => cglXolScope(draft) ? 'XOL' : cglQsScope(draft) ? 'QS' : '', enabled => {
+    if (!enabled || draft.parentTwRef || draft.renewedFromTwRef) return
+    if (enabled === 'QS' && isEditing.value) return
+    if (enabled === 'XOL' && draft.cglXol) return
+    if (!currencyEdited && (!isEditing.value || !draft.currency)) draft.currency='USD'
     draft.newOrRenew ||= 'New'
     draft.typePrefix ||= 'Commercial General Liability'
+    if (cglXolScope(draft)) {
+      draft.cglXol ||= emptyCglXol()
+      draft.paymentTermsDays ??= 90
+      draft.taxPct ??= 1
+      draft.reinsuredRetention ||= 'Advice of Reinsured’s retention waived'
+      draft.expressWarranties ||= FIXED_TEXT.standardNone
+      draft.conditionsPrecedent ||= FIXED_TEXT.standardNone
+      draft.subjectivities ||= FIXED_TEXT.standardNone
+    }
     recomputeType()
     draft.reinsurers.forEach(r=>{r.paymentTermsDays ??=90;r.taxPct ??=1})
   })
@@ -304,7 +356,7 @@ export function useCaseWorkspace() {
   }
   const hasNonFacilityReinsurer = computed(() => swissCglScope(draft) || selectedDraftReinsurers.value.some((row) => !isFacilityName(row.name)))
   const totalSumInsured = computed(() => RICaseCalculations.totalSumInsured(draft))
-  const draftSumInsuredWarning = computed(() => isStandardCgl(draft) || isStp(draft) ? null : sumInsuredLimitWarning(draft))
+  const draftSumInsuredWarning = computed(() => isStandardCgl(draft) || isStp(draft) || draft.classOfBusiness === 'Electronic Equipment' ? null : sumInsuredLimitWarning(draft))
   const lossRecordSummary = computed(() => lossRecordSummaryFor(draft))
   const lossRecordYearsMin = computed(() => validLossRecordYears(0, draft) ? 0 : 1)
   const installmentAllocations = computed(() => installmentAllocationsFor(draft))
@@ -312,10 +364,10 @@ export function useCaseWorkspace() {
   const splitStatus = computed(() => splitValidationFor(draft))
 
   const isEditing = computed(() => Boolean(editingCaseUid.value))
-  const entryClasses = ['Property', 'Commercial General Liability', 'Stock Throughput', 'Product Recall']
+  const entryClasses = ['Property', 'Commercial General Liability', 'Stock Throughput', 'Product Recall', 'Electronic Equipment']
   const classDisplayOrder = ["Property", "Personal Accident", "Commercial General Liability", "Product Recall", "Products Recall", "Marine Cargo", "Stock Throughput", "Electronic Equipment", "Jewelers Block", "Fine Art", "Terrorism"]
 
-  const caseEntryAllowed = value => overseaEnabled(value) ? overseaClasses.includes(value?.classOfBusiness) : ['QS', 'FACULTATIVE'].includes(String(value?.reinsuranceStructure || '').trim().toUpperCase()) && entryClasses.includes(value?.classOfBusiness)
+  const caseEntryAllowed = value => overseaEnabled(value) ? overseaClasses.includes(value?.classOfBusiness) : cglXolScope(value) || value?.classOfBusiness === 'Property' && value?.reinsuranceStructure === 'XOL' || ['QS', 'FACULTATIVE'].includes(String(value?.reinsuranceStructure || '').trim().toUpperCase()) && entryClasses.includes(value?.classOfBusiness)
 
   const isEndorsementDraft = computed(() => Boolean(draft.parentTwRef))
   watch(isCglInformation, (standardCgl) => {
@@ -333,10 +385,19 @@ export function useCaseWorkspace() {
     const fixed = fixedFacilityInterest(payload)
     return fixed ? { ...payload, interest: fixed } : payload
   })
+  const {
+    documentsLoading, documentsSaving, caseDocuments, generatedWordFiles, generatedWordHistory,
+    documentCoverage, signedSlipReminder, documentForm, documentFileList, documentKindLabel,
+    resetCaseDocuments, onDocumentKindChange, onDocumentFileChange, onDocumentFileRemove,
+    loadCaseDocuments, uploadCaseDocument, toggleDocumentSelection, downloadCaseDocument, deleteCaseDocument,
+  } = useCaseDocuments({
+    selectedCase, selectedPayload, draft, can,
+    onEvidenceChanged: () => { announceConfirmed.value = false },
+  })
   const selectedMoney = (value,currency) => selectedDataIssues.value.length ? 'Pending confirmation' : formatMoney(value,currency)
   const draftClauseDetails = computed(() => recallScope(draft) ? UNIVERSAL_CLAUSES.map(row => ({...row})) : resolveClauseTitles(draft.clauseDetails, mdmRecords.value, draft))
-  const selectedSumInsuredIssues = computed(() => isStp(selectedPayload.value) ? [] : sumInsuredPlacementIssues(selectedPayload.value))
-  const selectedSumInsuredWarning = computed(() => isStandardCgl(selectedPayload.value) || isStp(selectedPayload.value) ? null : sumInsuredLimitWarning(selectedPayload.value))
+  const selectedSumInsuredIssues = computed(() => isStp(selectedPayload.value) || selectedPayload.value.classOfBusiness === 'Electronic Equipment' ? [] : sumInsuredPlacementIssues(selectedPayload.value))
+  const selectedSumInsuredWarning = computed(() => isStandardCgl(selectedPayload.value) || isStp(selectedPayload.value) || selectedPayload.value.classOfBusiness === 'Electronic Equipment' ? null : sumInsuredLimitWarning(selectedPayload.value))
   const selectedOverview = computed(() => {
     const payload = selectedPayload.value
     const legs = selectedDataIssues.value.length ? pendingTotals() : RICaseCalculations.totals(payload)
@@ -391,9 +452,10 @@ export function useCaseWorkspace() {
   const endorsementNoteIssue = computed(() => {
     const kind = endorsementNoteKind.value, payload = selectedPayload.value || {}
     if (!kind) return ''
+    if (propertyEnabled(payload) && Number(RICaseCalculations.totals(payload).leg1) === 0) return 'The net amount for this Note is 0, so no document is generated.'
     if (!selectedCase.value?.twRef || !['posted', 'closed'].includes(selectedCase.value?.status)) return `${kind === 'credit' ? 'Credit' : 'Debit'} Note is available after the endorsement is Announced.`
     const currency = String(payload.currency ?? '').trim().toUpperCase()
-    if (kind === 'credit' && currency !== 'TWD') return 'Credit Note generation is available only for TWD. The template for other currencies is pending confirmation.'
+    if (kind === 'credit' && !['TWD', 'USD'].includes(currency)) return 'Credit Note generation is available only for TWD and USD.'
     if (kind === 'debit' && !['USD', 'TWD'].includes(currency)) return 'Debit Note generation is available only for USD and TWD. The receiving bank account for other currencies is pending confirmation.'
     if (payload.installmentEnabled !== true && !/^\d{4}-\d{2}-\d{2}$/.test(String(payload.endoEffectiveDate || ''))) return 'Complete the endorsement Effective Date before generating this document.'
     if (payload.installmentEnabled !== true && !(Number.isInteger(Number(payload.paymentTermsDays)) && Number(payload.paymentTermsDays) >= 15)) return 'Complete valid Cedant Collection Days (an integer of at least 15) before generating this document.'
@@ -539,7 +601,7 @@ export function useCaseWorkspace() {
     const allocations = rows.map((row, i) => ({
       ...row,
       premium: totalPremium === 0 ? 0 : Number(row?.premium || 0),
-      ratio: totalPremium === 0 ? Number(row?.ratio || 0) / 100 : Number(row?.premium || 0) / totalPremium,
+      ratio: totalPremium === 0 || caseData.parentTwRef ? Number(row?.ratio || 0) / 100 : Number(row?.premium || 0) / totalPremium,
       income: periodAmounts[i]?.leg3 || 0
     }))
     return allocations
@@ -556,10 +618,19 @@ export function useCaseWorkspace() {
     const rows = Array.isArray(caseData.performanceInstallments) ? caseData.performanceInstallments : []
     const countError = installmentCountErrorFor(caseData)
     if (countError) return { valid: false, message: countError }
+    if (caseData.parentTwRef && !overseaEnabled(caseData)) {
+      const ratios=rows.map(r=>Number(r.ratio)), scaled=ratios.map(r=>Math.round(r*1e8))
+      if (ratios.some((r,i)=>!Number.isFinite(r)||r<=0||r>100||Math.abs(r*1e8-scaled[i])>1e-5) || scaled.reduce((a,b)=>a+b,0)!==10000000000) return {valid:false,message:'Installment ratios must be greater than 0, total 100%, and have at most 8 decimal places.'}
+      const values=[caseData.originalPremium,...(caseData.reinsurers||[]).map(r=>r.premium)]
+      if (values.some(v=>!filled(v)||!Number.isFinite(Number(v))||Number(v)===0||propertyPeriodAllocate(Number(v),ratios,caseData).some(amount=>amount===0))) return {valid:false,message:'100% Premium and every Reinsurer Premium must have a nonzero amount in every installment.'}
+      if (rows.some((r,i)=>!/^\d{4}-\d{2}-\d{2}$/.test(r.paymentBaseDate||'') || r.paymentBaseDate<(caseData.endoEffectiveDate||'') || r.paymentBaseDate>(caseData.policyTo||'') || i>0 && r.paymentBaseDate<=rows[i-1].paymentBaseDate)) return {valid:false,message:'Payment Base Dates must be strictly increasing, from the endorsement effective date through expiry.'}
+      const now=new Date(), thisMonth=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`
+      if (rows.some(r=>String(r.performanceMonth||'')<String(r.paymentBaseDate||'').slice(0,7) || String(r.performanceMonth||'')<thisMonth)) return {valid:false,message:'Performance Month cannot be earlier than the Payment Base Date or Announce month.'}
+    }
     if (rows.some((row) => !/^\d{4}-\d{2}$/.test(String(row?.performanceMonth || '')))) return { valid: false, message: 'Every installment needs a performance month.' }
     if (rows.some((row) => !/^\d{4}-\d{2}-\d{2}$/.test(String(row?.paymentBaseDate || '')))) return { valid: false, message: 'Every installment needs a payment base date.' }
     const totalPremium = Number(caseData.originalPremium || 0)
-    if (totalPremium === 0) {
+    if (totalPremium === 0 || caseData.parentTwRef) {
       const sum = rows.reduce((total, row) => total + Number(row?.ratio || 0), 0)
       if (rows.some((row) => Number(row?.ratio || 0) <= 0) || Math.abs(sum - 100) > 0.0001) return { valid: false, message: 'Installment ratios must be greater than 0 and total 100%.' }
     } else {
@@ -574,7 +645,9 @@ export function useCaseWorkspace() {
 
   function addInstallment() {
     if(fixedCedant(draft))draft.paymentTermsDays=90
-    draft.performanceInstallments.push({ clientKey: clientKey(), id: `I${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, performanceMonth: keyInScope(draft) && !draft.performanceInstallments.length ? (draft.policyFrom || '').slice(0,7) : '', paymentBaseDate: keyInScope(draft) && !draft.performanceInstallments.length ? draft.policyFrom || '' : '', paymentBaseDateManual: false, performanceMonthManual: false, paymentTermsDays: keyInScope(draft) ? draft.paymentTermsDays : null, reinsurerPaymentTerms: keyInScope(draft) ? Object.fromEntries(draft.reinsurers.map((r,i) => ['r'+(i+1),r.paymentTermsDays])) : {}, premium: null, ratio: null })
+    const first=!draft.performanceInstallments.length, base=draft.parentTwRef ? draft.endoEffectiveDate : draft.policyFrom, initial=first ? base || '' : ''
+    const month=initial ? (draft.parentTwRef ? [initial.slice(0,7),new Date().toLocaleDateString('en-CA').slice(0,7)].sort().at(-1) : initial.slice(0,7)) : ''
+    draft.performanceInstallments.push({ clientKey: clientKey(), id: `I${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, performanceMonth:month, paymentBaseDate:initial, paymentBaseDateManual:false, performanceMonthManual:false, paymentTermsDays:draft.paymentTermsDays, reinsurerPaymentTerms:Object.fromEntries(draft.reinsurers.map((r,i)=>['r'+(i+1),r.paymentTermsDays])), premium:null, ratio:null })
   }
   function periodProductionConfirmed(row) {
     return (draft.confirmedProductionKeys || []).some(key => String(key).split(':').slice(1,-1).join(':') === row.id)
@@ -597,11 +670,23 @@ export function useCaseWorkspace() {
     return false
   }
   function onInstallmentDateChange(row) {
-    if (!keyInScope(draft)) return
+    if (!keyInScope(draft) && !draft.parentTwRef) return
     row.paymentBaseDateManual = true
-    if (!row.performanceMonthManual && !periodProductionConfirmed(row)) row.performanceMonth = (row.paymentBaseDate || '').slice(0,7)
+    if (!row.performanceMonthManual && !periodProductionConfirmed(row)) {
+      const base=(row.paymentBaseDate || '').slice(0,7), now=new Date(), month=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`
+      row.performanceMonth = draft.parentTwRef && base ? [base,month].sort().at(-1) : base
+    }
   }
-  function onInstallmentMonthChange(row) { if (keyInScope(draft)) row.performanceMonthManual = true }
+  function onInstallmentMonthChange(row) { if (keyInScope(draft) || draft.parentTwRef) row.performanceMonthManual = true }
+  watchEffect(() => {
+    if (!cglXolScope(draft) && !draft.parentTwRef) return
+    const cedant=draft.paymentTermsDays, terms=draft.reinsurers.map(r=>r.paymentTermsDays)
+    for(const row of draft.performanceInstallments) {
+      row.paymentTermsDays=cedant
+      row.reinsurerPaymentTerms ||= {}
+      terms.forEach((days,i)=>{row.reinsurerPaymentTerms['r'+(i+1)]=days})
+    }
+  })
   function onSplitPctChange(index, value) {
     if (!keyInScope(draft)) return
     const first = index === 0 ? Number(value) : 100-Number(value)
@@ -615,10 +700,14 @@ export function useCaseWorkspace() {
       if (!first.performanceMonthManual) first.performanceMonth=(value || '').slice(0,7)
     }
   })
+  watch(() => draft.endoEffectiveDate, value => {
+    if (!draft.parentTwRef) return
+    const first=draft.performanceInstallments[0]
+    if(first && !first.paymentBaseDateManual) { first.paymentBaseDate=value || ''; if(!first.performanceMonthManual) { const now=new Date(), month=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`; first.performanceMonth=value ? [value.slice(0,7),month].sort().at(-1) : '' } }
+  })
   function removeInstallment(index) { draft.performanceInstallments.splice(index, 1) }
   function onInstallmentToggle(enabled) {
-    if (isEndorsementDraft.value) { draft.installmentEnabled = false; draft.performanceInstallments = []; return }
-    if (enabled && !draft.performanceInstallments.length) addInstallment()
+    if (enabled) while(draft.performanceInstallments.length<2) addInstallment()
   }
   function installmentRowInvalid(index, key) {
     if (!reviewAttempted.value || !draft.installmentEnabled) return false
@@ -640,7 +729,7 @@ export function useCaseWorkspace() {
       return { valid: false, message: 'Select two different active Personnel records.' }
     }
     if (keyInScope(caseData)) {
-      const issue=[...propertyIssues(caseData),...cglQsIssues(caseData)].find(i=>i.field==='splitParties');if(issue)return {valid:false,message:issue.label}
+      const issue=[...propertyIssues(caseData),...cglQsIssues(caseData),...cglXolIssues(caseData)].find(i=>i.field==='splitParties');if(issue)return {valid:false,message:issue.label}
       for (let i=0;i<parties.length;i++) {const person=personnelRecords.value.find(p=>Number(p.id)===Number(parties[i].personnelId));if(person && ((i===0)!==(person.roleCode==='sales'))) return {valid:false,message:'Select Reinsurance Staff first and non-Reinsurance Staff for Other Staff.'}}
     }
     const percentages = parties.map((row) => Number(row?.pct))
@@ -720,8 +809,10 @@ export function useCaseWorkspace() {
     Object.assign(caseClauseDraft, { code: '', title: '' })
     currencyEdited=false
     draftCreationKey=clientKey()+clientKey()
+    draftWorkspaceToken=newPageToken()
     draftFamily.value=''
     draftAutosave.reset()
+    draftBaseline = draftSignature()
   }
 
   function startNewCase() {
@@ -738,6 +829,7 @@ export function useCaseWorkspace() {
     loadPersonnelOptions()
     window.scrollTo({ top: 0 })
     draftAutosave.reset()
+    draftBaseline = draftSignature()
   }
   function onPolicyFromChange(value) {
     if (isEndorsementDraft.value || (isEditing.value && editingOriginalStatus.value !== 'draft')
@@ -789,35 +881,23 @@ export function useCaseWorkspace() {
     if (loading.value || sectionEditTransition.value || !draft.parentTwRef || !editingEndorsementSection.value) return
     if (!sections.includes(editingEndorsementSection.value)) void finishEndorsementSection()
   })
-  async function cancelNewCase() { if(relaxedDraft.value && !await draftAutosave.flush(true))return; resetDraft();activeView.value='cases';await loadData();window.scrollTo({top:0}) }
-  function backToCases() { selectedCase.value = null; caseDetailTab.value = 'overview'; activeView.value = 'cases'; window.scrollTo({ top: 0 }) }
+  async function mayLeaveDraft() {
+    if (activeView.value !== 'case-create') return true
+    if (relaxedDraft.value && (!editingCaseUid.value || leaseState.caseToken)) {
+      if (await draftAutosave.flush(true)) return true
+    }
+    const dirty = relaxedDraft.value ? draftAutosave.isDirty() : draftSignature() !== draftBaseline
+    if (!dirty) return true
+    try { await ElMessageBox.confirm('There are unsaved changes. Save them first or discard them to leave.', 'Unsaved changes', { confirmButtonText: 'Discard and leave', cancelButtonText: 'Stay and save', type: 'warning' }); return true }
+    catch { return false }
+  }
+  async function cancelNewCase() { if(!await mayLeaveDraft())return; resetDraft();await workspaceLeases.releaseCase();activeView.value='cases';await loadData();window.scrollTo({top:0}) }
+  async function backToCases() { await workspaceLeases.releaseCase(); selectedCase.value = null; caseDetailTab.value = 'overview'; activeView.value = 'cases'; window.scrollTo({ top: 0 }) }
 
   function reinsurerKey(value) { return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ') }
   function displayReinsurerName(value) {
     return selectedReinsurers.value.find((row) => row.key === reinsurerKey(value))?.label || value || '—'
   }
-  function documentKindLabel(kind) {
-    return { facility_attachment: 'Facility attachment', broker_credit: 'RI Broker Credit Note', broker_debit: 'RI Broker Debit Note', offer: selectedPayload.value.parentTwRef ? 'Endorsement' : 'Offer Slip', signed: 'Reinsurer Signed Slip', confirmation: 'Reinsurer Confirmation E-mail' }[kind] || kind
-  }
-  function resetDocumentForm() {
-    documentForm.kind = selectedPayload.value.reinsuranceStructure === 'FACILITY' ? 'facility_attachment' : overseaEnabled(selectedPayload.value) ? 'broker_credit' : 'offer'
-    documentForm.reinsurers = []
-    documentForm.file = null
-    documentFileList.value = []
-  }
-  function onDocumentKindChange() { documentForm.reinsurers = [] }
-  function onDocumentFileChange(uploadFile) { documentForm.file = uploadFile?.raw || null; documentFileList.value = uploadFile ? [uploadFile] : [] }
-  function onDocumentFileRemove() { documentForm.file = null; documentFileList.value = [] }
-
-  async function documentRequest(path, options = {}) {
-    const response = await apiFetch(path, options)
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}))
-      throw new Error(body.message || body.error || `Document request failed (HTTP ${response.status}).`)
-    }
-    return response
-  }
-
   // 同 Alpha downloadGeneratedDocument；產生程式與 VM 的 API 串接在 ../alpha/documents
   async function downloadGeneratedDocument(kind, format) {
     if(selectedDataIssues.value.length)return ElMessage.error('Case data is invalid. Amounts are pending confirmation. Correct the saved data before continuing.')
@@ -885,7 +965,7 @@ export function useCaseWorkspace() {
     if (kind === 'cover' && !String(selectedPayload.value.limitOfLiability ?? '').trim()) {
       return ElMessage.warning(`Complete ${liabilityLimitLabel(selectedPayload.value)} in the case before generating a Cover Note.`)
     }
-    if (kind === 'cover' && String(selectedPayload.value.reinsuranceStructure || '').trim() === 'XOL' && !String(selectedPayload.value.underlyingLimits || '').trim()) {
+    if (kind === 'cover' && selectedPayload.value.propertyXolRules !== 'property-xol-v1' && String(selectedPayload.value.reinsuranceStructure || '').trim() === 'XOL' && !String(selectedPayload.value.underlyingLimits || '').trim()) {
       return ElMessage.warning('Complete Underlying Limits in the case before generating a Cover Note.')
     }
     if (kind === 'cover' && ['QS', 'XOL'].includes(String(selectedPayload.value.reinsuranceStructure || '').trim()) && !String(selectedPayload.value.deductibles || '').trim()) {
@@ -906,13 +986,13 @@ export function useCaseWorkspace() {
     if (['cover', 'debit'].includes(kind) && ['QS', 'XOL'].includes(String(selectedPayload.value.reinsuranceStructure || '').trim()) && (!Array.isArray(selectedPayload.value.reinsurers) || !selectedPayload.value.reinsurers.length || selectedPayload.value.reinsurers.some(row => !String(row?.sharePct ?? '').trim()))) {
       return ElMessage.warning('Add at least one Reinsurer and complete Order hereon for every Reinsurer in the case before generating a Cover Note or Debit Note.')
     }
-    if (kind === 'cover' && !isStandardCgl(selectedPayload.value) && !isStp(selectedPayload.value) && ['QS', 'XOL'].includes(String(selectedPayload.value.reinsuranceStructure || '').trim()) && (!Array.isArray(selectedPayload.value.sumInsured) || !selectedPayload.value.sumInsured.length || selectedPayload.value.sumInsured.some(row => !String(row?.category ?? '').trim()))) {
+    if (kind === 'cover' && !isStandardCgl(selectedPayload.value) && !isStp(selectedPayload.value) && selectedPayload.value.classOfBusiness !== 'Electronic Equipment' && ['QS', 'XOL'].includes(String(selectedPayload.value.reinsuranceStructure || '').trim()) && (!Array.isArray(selectedPayload.value.sumInsured) || !selectedPayload.value.sumInsured.length || selectedPayload.value.sumInsured.some(row => !String(row?.category ?? '').trim()))) {
       return ElMessage.warning('Add at least one Sum Insured entry and complete Interest insured for every entry before generating a Cover Note.')
     }
-    if (kind === 'cover' && !isStandardCgl(selectedPayload.value) && !isStp(selectedPayload.value) && ['QS', 'XOL'].includes(String(selectedPayload.value.reinsuranceStructure || '').trim()) && (!Array.isArray(selectedPayload.value.sumInsured) || !selectedPayload.value.sumInsured.length || selectedPayload.value.sumInsured.some(row => !Number.isFinite(Number(row?.amount)) || Number(row?.amount) <= 0))) {
+    if (kind === 'cover' && !isStandardCgl(selectedPayload.value) && !isStp(selectedPayload.value) && selectedPayload.value.classOfBusiness !== 'Electronic Equipment' && ['QS', 'XOL'].includes(String(selectedPayload.value.reinsuranceStructure || '').trim()) && (!Array.isArray(selectedPayload.value.sumInsured) || !selectedPayload.value.sumInsured.length || selectedPayload.value.sumInsured.some(row => !Number.isFinite(Number(row?.amount)) || Number(row?.amount) <= 0))) {
       return ElMessage.warning('Enter an Amount greater than 0 for every Sum Insured entry before generating a Cover Note.')
     }
-    if (kind === 'cover' && !isStandardCgl(selectedPayload.value) && !isStp(selectedPayload.value) && ['QS', 'XOL'].includes(String(selectedPayload.value.reinsuranceStructure || '').trim())) {
+    if (kind === 'cover' && !isStandardCgl(selectedPayload.value) && !isStp(selectedPayload.value) && selectedPayload.value.classOfBusiness !== 'Electronic Equipment' && ['QS', 'XOL'].includes(String(selectedPayload.value.reinsuranceStructure || '').trim())) {
       const issues = sumInsuredPlacementIssues(selectedPayload.value)
       if (issues.some(issue => issue.kind === 'location')) return ElMessage.warning('Assign every Sum Insured entry to a valid Location and add at least one entry for every Location before generating a Cover Note.')
       if (issues.some(issue => issue.kind === 'duplicate')) return ElMessage.warning('Use unique Interest insured names within each Location or the Facility items before generating a Cover Note.')
@@ -953,7 +1033,7 @@ export function useCaseWorkspace() {
     if (kind === 'debit' && unsupportedDebitBankCurrency(selectedPayload.value)) {
       return ElMessage.warning('Debit Note generation is available only for USD and TWD. The receiving bank account for other currencies is pending confirmation.')
     }
-    if (kind === 'cover' && ['QS', 'XOL'].includes(String(selectedPayload.value.reinsuranceStructure || '').trim())) {
+    if (kind === 'cover' && selectedPayload.value.classOfBusiness !== 'Electronic Equipment' && ['QS', 'XOL'].includes(String(selectedPayload.value.reinsuranceStructure || '').trim())) {
       const warning = sumInsuredLimitWarning(selectedPayload.value)
       if (warning) ElMessage.warning(warning.message)
     }
@@ -1001,25 +1081,6 @@ export function useCaseWorkspace() {
     }
   }
 
-  async function loadCaseDocuments() {
-    if (!selectedCase.value?.caseUid || !can('documents.read')) return
-    documentsLoading.value = true
-    try {
-      const caseUid = selectedCase.value.caseUid
-      const response = await documentRequest('/api/case-documents?caseUid=' + encodeURIComponent(caseUid), { headers: { Accept: 'application/json' } })
-      const body = await response.json()
-      if (selectedCase.value?.caseUid !== caseUid) return
-      caseDocuments.value = Array.isArray(body.files) ? body.files : []
-      if (overseaEnabled(selectedPayload.value) && (!['broker_credit','broker_debit'].includes(documentForm.kind) || !selectedPayload.value.parentTwRef && documentForm.kind === 'broker_debit')) documentForm.kind = 'broker_credit' 
-      generatedWordFiles.value = Array.isArray(body.generatedFiles) ? body.generatedFiles : []
-      generatedWordHistory.value = Array.isArray(body.generatedHistory) ? body.generatedHistory : []
-      documentCoverage.value = body.coverage || documentCoverage.value
-      signedSlipReminder.value = body.signedSlipReminder || signedSlipReminder.value
-    } catch (err) {
-      ElMessage.error(err instanceof Error ? err.message : String(err))
-    } finally { documentsLoading.value = false }
-  }
-
   async function loadCaseWorkflow() {
     // VM：流程狀態需要 cases.read.all（Case Viewer 沒有）；Alpha 會直接呼叫而跳出權限錯誤，VM 不呼叫
     if (!selectedCase.value?.caseUid || !can('cases.read.all')) return
@@ -1058,19 +1119,22 @@ export function useCaseWorkspace() {
     } catch { return }
     workflowSaving.value = true
     try {
+      const nextWorkspaceToken = newPageToken()
       const response = await apiFetch('/api/case-workflow', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ action, caseUid: selectedCase.value.caseUid, rowVersion: selectedCase.value.rowVersion, ...(manualTwRef ? { manualTwRef } : {}) })
+        body: JSON.stringify({ action, caseUid: selectedCase.value.caseUid, rowVersion: selectedCase.value.rowVersion, nextWorkspaceToken, ...(manualTwRef ? { manualTwRef } : {}) })
       })
       const body = await response.json()
       if (!response.ok) {
         if (body.latestCaseUid) await startViewCase({ caseUid: body.latestCaseUid })
-        const requestErr = new Error(body.message || body.error || ('HTTP ' + response.status))
+        const requestErr = new Error((body.message || body.error || ('HTTP ' + response.status)) + (body.holder ? ` (${body.holder})` : ''))
         requestErr.status = response.status
         throw requestErr
       }
+      await workspaceLeases.enterCase(body.case.caseUid, body.workspaceLease)
       await loadData()
       await startEditCase(body.case)
+      if (body.missingReferenceFiles?.length) ElMessage.warning(`${body.missingReferenceFiles.length} reference file(s) are missing. See Documentation.`)
       ElMessage.success(action === 'create_endorsement' ? 'Endorsement Draft created' : 'Renewal Draft created')
     } catch (err) {
       reportWriteError(err, () => loadCaseWorkflow())
@@ -1142,164 +1206,6 @@ export function useCaseWorkspace() {
     selectedCase.value = body.case
   }
 
-  // ---- 理賠（Alpha 的 loadClaims／submitClaimAction／createClaim／updateClaimReserve／openClaimPayment／recordClaimPayment／claimTotalPaid）----
-  const claimsLoading = ref(false)
-  const claimsSaving = ref(false)
-  const claimsState = ref({ rootCaseUid: '', rootTwRef: '', rootStatus: '', rootRowVersion: null, currency: '', claims: [], splitSource: { reinsurers: [] }, actions: { canWrite: false } })
-  const claimForm = reactive({ lossNo: '', dateOfLoss: '', outstandingReserve: null, causeOfLoss: '', currency: '' })
-  const paymentDialogVisible = ref(false)
-  const claimCurrencyDialogVisible = ref(false)
-  const claimCurrencyForm = reactive({ claimId: null, currency: '', reason: '', hasPayments: false })
-  const claimSnapshotSaving = ref(false)
-  const activeClaimId = ref(null)
-  const paymentForm = reactive({ date: '', amount: null, note: '' })
-
-  async function loadClaims() {
-    if (!selectedCase.value?.caseUid) return
-    claimsLoading.value = true
-    try {
-      const response = await apiFetch('/api/claims?caseUid=' + encodeURIComponent(selectedCase.value.caseUid), { headers: { Accept: 'application/json' } })
-      const body = await response.json()
-      if (!response.ok) throw new Error(body.message || body.error || ('HTTP ' + response.status))
-      claimsState.value = body.claimsState
-      claimForm.currency = body.claimsState.currency || ''
-    } catch (err) {
-      ElMessage.error(err instanceof Error ? err.message : String(err))
-    } finally { claimsLoading.value = false }
-  }
-
-  async function submitClaimAction(action, extra = {}) {
-    claimsSaving.value = true
-    try {
-      const response = await apiFetch('/api/claims', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          action,
-          caseUid: selectedCase.value.caseUid,
-          rowVersion: claimsState.value.rootRowVersion,
-          ...extra
-        })
-      })
-      const body = await response.json()
-      if (!response.ok) {
-        const requestErr = new Error(body.message || body.error || ('HTTP ' + response.status))
-        requestErr.status = response.status
-        throw requestErr
-      }
-      claimsState.value = body.claimsState
-      await refreshSelectedCase()
-      return true
-    } catch (err) {
-      reportWriteError(err, () => loadClaims())
-      return false
-    } finally { claimsSaving.value = false }
-  }
-
-  // 2026-11-14 owner decision: TWD Claim amounts are whole numbers in every class; others at most two decimals.
-  function claimPrecisionError(value, currency, label) {
-    const number = Number(String(value ?? '').replace(/,/g, ''))
-    if (!Number.isFinite(number)) return ''
-    const digits = String(currency || '').toUpperCase() === 'TWD' ? 0 : 2
-    const factor = 10 ** digits
-    return Math.abs(number * factor - Math.round(number * factor)) > 1e-7 ? `${label} has too many decimal places for ${currency || 'the Claim currency'}.` : ''
-  }
-  function activeClaimCurrency(claim) {
-    return String(claim?.currency || claimsState.value.currency || '').toUpperCase()
-  }
-
-  async function createClaim() {
-    const createError = claimPrecisionError(claimForm.outstandingReserve, claimForm.currency || claimsState.value.currency, 'Outstanding Reserve')
-    if (createError) return ElMessage.error(createError)
-    const saved = await submitClaimAction('create_claim', { claim: { ...claimForm } })
-    if (!saved) return
-    Object.assign(claimForm, { lossNo: '', dateOfLoss: '', outstandingReserve: null, causeOfLoss: '', currency: claimsState.value.currency || '' })
-    ElMessage.success('Claim added')
-  }
-
-  async function updateClaimReserve(claim) {
-    const reserveError = claimPrecisionError(claim.outstandingReserve, activeClaimCurrency(claim), 'Outstanding Reserve')
-    if (reserveError) return ElMessage.error(reserveError)
-    const saved = await submitClaimAction('update_reserve', { claimId: claim.id, outstandingReserve: claim.outstandingReserve })
-    if (saved) ElMessage.success('Outstanding reserve updated')
-  }
-
-  async function updateClaimLossDate(claim) {
-    try {
-      const date = await ElMessageBox.prompt('Enter the Date of Loss (YYYY-MM-DD).', 'Change Date of Loss', {
-        inputValue: claim.dateOfLoss || '',
-        inputValidator: value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) || 'Enter a date in YYYY-MM-DD format.'
-      })
-      if (date.value === claim.dateOfLoss) return
-      const reason = await ElMessageBox.prompt('Enter the reason for changing the Date of Loss.', 'Change Date of Loss', {
-        inputType: 'textarea', inputValidator: value => !!String(value || '').trim() || 'Enter the reason.'
-      })
-      const saved = await submitClaimAction('update_loss_date', { claimId: claim.id, dateOfLoss: date.value, reason: reason.value })
-      if (saved) ElMessage.success('Date of Loss updated')
-    } catch (error) {
-      if (error !== 'cancel' && error !== 'close') throw error
-    }
-  }
-
-  async function updateClaimCause(claim) {
-    try {
-      const result = await ElMessageBox.prompt('Enter the Cause of Loss (optional).', 'Change Cause of Loss', {
-        inputType: 'textarea', inputValue: claim.causeOfLoss || '', inputAttributes: { maxlength: 2000 }
-      })
-      const cause = String(result.value || '').trim()
-      if (cause === (claim.causeOfLoss || '')) return
-      if (await submitClaimAction('update_cause', { claimId: claim.id, causeOfLoss: cause })) ElMessage.success('Cause of Loss updated')
-    } catch (error) {
-      if (error !== 'cancel' && error !== 'close') throw error
-    }
-  }
-
-  function openClaimCurrency(claim) {
-    Object.assign(claimCurrencyForm, { claimId: claim.id, currency: claim.currency || claimsState.value.currency || '', reason: '', hasPayments: Boolean(claim.payments?.length) })
-    claimCurrencyDialogVisible.value = true
-  }
-
-  async function saveClaimCurrency() {
-    if (claimCurrencyForm.hasPayments && !claimCurrencyForm.reason.trim()) return ElMessage.error('Enter the reason for changing the Claim currency.')
-    const saved = await submitClaimAction('update_currency', { claimId: claimCurrencyForm.claimId, currency: claimCurrencyForm.currency, reason: claimCurrencyForm.reason })
-    if (saved) { claimCurrencyDialogVisible.value = false; ElMessage.success('Claim currency updated') }
-  }
-
-  function openClaimPayment(claim, payment = null) {
-    activeClaimId.value = claim.id
-    Object.assign(paymentForm, { date: payment?.date || '', amount: payment?.amount ?? null, note: payment?.note || '', paymentId: payment?.id ?? null, reason: '' })
-    paymentDialogVisible.value = true
-  }
-
-  async function recordClaimPayment() {
-    // 理賠付款可以是負數（追償、自負額沖抵等），只擋 0 與無效輸入（同 Alpha）
-    if (!Number(paymentForm.amount)) return ElMessage.error('Enter a non-zero payment amount.')
-    if (paymentForm.paymentId != null && !paymentForm.reason?.trim()) return ElMessage.error('Enter the correction reason.')
-    const paymentClaim = (claimsState.value.claims || []).find(row => Number(row?.id) === Number(activeClaimId.value))
-    const amountError = claimPrecisionError(paymentForm.amount, activeClaimCurrency(paymentClaim), 'Payment amount')
-    if (amountError) return ElMessage.error(amountError)
-    const saved = await submitClaimAction(paymentForm.paymentId == null ? 'record_payment' : 'correct_payment', { claimId: activeClaimId.value, paymentId: paymentForm.paymentId, reason: paymentForm.reason, payment: { ...paymentForm } })
-    if (!saved) return
-    paymentDialogVisible.value = false
-    ElMessage.success('Claim obligations saved; Accounting records receipts and payments separately')
-  }
-
-  function claimTotalPaid(claim) {
-    return (Array.isArray(claim?.payments) ? claim.payments : []).reduce((sum, payment) => sum + Number(payment?.amount || 0), 0)
-  }
-
-  const claimCurrencyTotals = computed(() => {
-    const totals = new Map()
-    for (const claim of claimsState.value.claims || []) {
-      const currency = String(claim.currency || claimsState.value.currency || '').toUpperCase()
-      const row = totals.get(currency) || { currency, reserve:0, obligations:0 }
-      row.reserve += Number(claim.outstandingReserve || 0)
-      row.obligations += claimTotalPaid(claim)
-      totals.set(currency, row)
-    }
-    return [...totals.values()].sort((a,b) => a.currency.localeCompare(b.currency))
-  })
-
   async function claimSnapshotRequest(index, action, updates = {}, decisions = {}, detail = false) {
     const inForm = !detail && activeView.value === 'case-create'
     if (inForm && !await draftAutosave.flush(true)) return false
@@ -1346,85 +1252,11 @@ export function useCaseWorkspace() {
     if (name === 'claims') loadClaims()
     if (name === 'endorsements') loadCaseWorkflow()
   }
-
-  function fileAsBase64(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '')
-      reader.onerror = () => reject(new Error('The selected file could not be read.'))
-      reader.readAsDataURL(file)
-    })
-  }
-
-  async function uploadCaseDocument() {
-    const file = documentForm.file
-    if (!file) return ElMessage.error('Select a document to upload.')
-    if (!file.size || file.size > (selectedPayload.value.reinsuranceStructure === 'FACILITY' || propertyScope(selectedPayload.value) || propertyScope(draft) || isStp(selectedPayload.value) && !selectedPayload.value?.parentTwRef || isStp(draft) && !draft.parentTwRef ? MAX_DOCUMENT_BYTES : 10*1024*1024)) return ElMessage.error(overseaEnabled(selectedPayload.value) ? 'Each document must be nonempty and no larger than 10 MB.' : 'Each document must be nonempty and no larger than 30 MB.')
-    if (!['offer','broker_credit','broker_debit','facility_attachment'].includes(documentForm.kind) && !documentForm.reinsurers.length) return ElMessage.error('Select the reinsurer(s) covered by this evidence.')
-    documentsSaving.value = true
-    try {
-      const base64 = await fileAsBase64(file)
-      const response = await documentRequest('/api/case-documents', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ caseUid: selectedCase.value.caseUid, kind: documentForm.kind, reinsurers: documentForm.reinsurers, filename: file.name, base64 })
-      })
-      const body = await response.json()
-      caseDocuments.value.push(body.file)
-      documentCoverage.value = body.coverage
-      announceConfirmed.value = false
-      signedSlipReminder.value = body.signedSlipReminder || signedSlipReminder.value
-      resetDocumentForm()
-      ElMessage.success('Placement document uploaded and selected.')
-    } catch (err) {
-      ElMessage.error(err instanceof Error ? err.message : String(err))
-    } finally { documentsSaving.value = false }
-  }
-
-  async function toggleDocumentSelection(row, selected) {
-    const previous = !selected
-    documentsSaving.value = true
-    try {
-      const response = await documentRequest('/api/case-documents', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ caseUid: selectedCase.value.caseUid, fileId: row.id, selected })
-      })
-      const body = await response.json()
-      documentCoverage.value = body.coverage
-      row.is_selected = selected
-      announceConfirmed.value = false
-    } catch (err) {
-      row.is_selected = previous
-      ElMessage.error(err instanceof Error ? err.message : String(err))
-    } finally { documentsSaving.value = false }
-  }
-
-  async function downloadCaseDocument(row) {
-    try {
-      const response = await documentRequest('/api/case-documents?caseUid=' + encodeURIComponent(selectedCase.value.caseUid) + '&fileId=' + encodeURIComponent(row.id))
-      const blob = await response.blob()
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url; anchor.download = row.filename; document.body.appendChild(anchor); anchor.click(); anchor.remove()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    } catch (err) { ElMessage.error(err instanceof Error ? err.message : String(err)) }
-  }
-
-  async function deleteCaseDocument(row) {
-    try {
-      await ElMessageBox.confirm(`Delete “${row.filename}” permanently?`, 'Delete placement document', { type: 'warning', confirmButtonText: 'Delete', cancelButtonText: 'Cancel' })
-    } catch (_) { return }
-    documentsSaving.value = true
-    try {
-      const response = await documentRequest('/api/case-documents?caseUid=' + encodeURIComponent(selectedCase.value.caseUid) + '&fileId=' + encodeURIComponent(row.id), { method: 'DELETE', headers: { Accept: 'application/json' } })
-      const body = await response.json()
-      caseDocuments.value = caseDocuments.value.filter((file) => file.id !== row.id)
-      documentCoverage.value = body.coverage
-      announceConfirmed.value = false
-      signedSlipReminder.value = body.signedSlipReminder || signedSlipReminder.value
-      ElMessage.success('Placement document deleted.')
-    } catch (err) { ElMessage.error(err instanceof Error ? err.message : String(err)) }
-    finally { documentsSaving.value = false }
-  }
+  watch(caseDetailTab, name => {
+    if (activeView.value !== 'case-detail') return
+    if (name === 'documents') void workspaceLeases.enterReference().catch(error => ElMessage.error(error.message))
+    else void workspaceLeases.releaseReference()
+  })
 
   function openAnnounceReview() {
     if (selectedCase.value?.status !== 'draft') return
@@ -1478,12 +1310,12 @@ export function useCaseWorkspace() {
   async function removeSituation(index) {
     if (draft.situations.length <= 1 || !draft.situations[index]) return
     const situation = draft.situations[index]
-    const linked = allFacilityReinsurers.value ? 0 : draft.sumInsured.filter(row => sumLocationIndex(row, draft.situations.length) === index).length
+    const linked = allFacilityReinsurers.value || draft.classOfBusiness === 'Electronic Equipment' ? 0 : draft.sumInsured.filter(row => sumLocationIndex(row, draft.situations.length) === index).length
     try {
       await ElMessageBox.confirm(`Delete ${isCglInformation.value ? 'Principal Address' : 'Location'} ${index + 1}${situation.address ? ' — ' + situation.address : ''}?${linked ? ` Its ${linked} Sum Insured item(s) will also be deleted.` : ''}`, isCglInformation.value ? 'Delete Principal Address' : 'Delete Location', { type: 'warning', confirmButtonText: 'Delete', cancelButtonText: 'Cancel' })
     } catch { return }
     if (draft.situations[index] !== situation) return
-    if (!allFacilityReinsurers.value) {
+    if (!allFacilityReinsurers.value && draft.classOfBusiness !== 'Electronic Equipment') {
       const count = draft.situations.length
       draft.sumInsured = draft.sumInsured.filter(row => sumLocationIndex(row, count) !== index).map(row => {
         const location = sumLocationIndex(row, count)
@@ -1497,7 +1329,7 @@ export function useCaseWorkspace() {
     }
   }
   watch(()=>(Array.isArray(draft.reinsurers)?draft.reinsurers:[]).map(r=>r?.name||'').join('|'),()=>{if(!replacingDraft && !draft.parentTwRef && fixedCedant(draft)){draft.paymentTermsDays=90;draft.performanceInstallments.forEach(p=>p.paymentTermsDays=90)}},{flush:'sync'})
-  function addReinsurer() { if (keyInScope(draft)) draft.performanceInstallments.forEach(p => {p.reinsurerPaymentTerms ||= {};p.reinsurerPaymentTerms['r'+(draft.reinsurers.length+1)]=90}); draft.reinsurers.push({ clientKey: clientKey(), name: '', sharePct: null, premium: null, riCommPct: null, taxPct: 1, paymentTermsDays: keyInScope(draft) ? 90 : null, foreignBroker: '', settlementRef: '' }) }
+  function addReinsurer() { if (keyInScope(draft)) draft.performanceInstallments.forEach(p => {p.reinsurerPaymentTerms ||= {};p.reinsurerPaymentTerms['r'+(draft.reinsurers.length+1)]=90}); draft.reinsurers.push({ clientKey: clientKey(), name: '', sharePct: null, premium: draft.propertyXolRules === 'property-xol-v1' && !draft.parentTwRef ? draft.originalPremium : null, riCommPct: null, taxPct: 1, paymentTermsDays: keyInScope(draft) ? 90 : null, foreignBroker: '', settlementRef: '' }) }
   const removingReinsurer = ref(false)
   async function removeReinsurer(index) {
     if (draft.parentTwRef || draft.reinsurers.length <= 1 || removingReinsurer.value) return
@@ -1523,12 +1355,12 @@ export function useCaseWorkspace() {
     const facilityPlacement = draft.reinsuranceStructure === 'FACILITY'
     const options = mdmRecords.value
       .filter((row) => row.entityType === type && row.isActive)
-      .filter((row) => facilityPlacement || type !== 'class' || (overseaEnabled(draft) ? overseaClasses : draft.reinsuranceStructure ? entryClasses : [...entryClasses,...overseaClasses]).includes(row.name))
+      .filter((row) => facilityPlacement || type !== 'class' || (draft.reinsuranceStructure === 'XOL' ? ['Commercial General Liability', 'Property'] : overseaEnabled(draft) ? overseaClasses : draft.reinsuranceStructure ? entryClasses : [...entryClasses,...overseaClasses]).includes(row.name))
       .filter((row) => facilityPlacement || type !== 'reinsurer' || facilitySelectionAllowed(draft,row.name))
       .slice()
       .sort((a, b) => a.name.localeCompare(b.name, 'en'))
     const current = String(currentValue || '').trim()
-    if (current && (facilityPlacement || type !== 'class' || (overseaEnabled(draft) ? overseaClasses : draft.reinsuranceStructure ? entryClasses : [...entryClasses,...overseaClasses]).includes(current)) && !options.some((row) => row.name === current) && !(type === 'reinsurer' && !facilityPlacement && !facilitySelectionAllowed(draft,current))) {
+    if (current && (facilityPlacement || type !== 'class' || (draft.reinsuranceStructure === 'XOL' ? ['Commercial General Liability', 'Property'] : overseaEnabled(draft) ? overseaClasses : draft.reinsuranceStructure ? entryClasses : [...entryClasses,...overseaClasses]).includes(current)) && !options.some((row) => row.name === current) && !(type === 'reinsurer' && !facilityPlacement && !facilitySelectionAllowed(draft,current))) {
       const isCreator = type === 'ae' && !isEditing.value && current === auth.principal?.name
       options.push({ id: `historical-${type}-${current}`, entityType: type, code: '', name: current, isActive: isCreator, historical: !isCreator })
     }
@@ -1570,15 +1402,22 @@ export function useCaseWorkspace() {
       draft.classCode = mdmRecords.value.find(row => row.entityType === 'class' && row.name === name)?.code || ''
       return
     }
-    if (name && draft.reinsuranceStructure && (overseaEnabled(draft) ? !overseaClasses.includes(name) : !entryClasses.includes(name))) return
+    if (name && draft.reinsuranceStructure && (draft.reinsuranceStructure === 'XOL' ? !['Commercial General Liability', 'Property'].includes(name) : overseaEnabled(draft) ? !overseaClasses.includes(name) : !entryClasses.includes(name))) return
     const scopeIssues = facilitySelectionIssues({ ...draft, classOfBusiness: name })
     if (scopeIssues.length) {
       ElMessage.warning('Remove restricted Facility reinsurers before changing Class. ' + scopeIssues[0].label)
       return
     }
+    const priorClass = draft.classOfBusiness
     draft.classOfBusiness = name || ''
+    if (name === 'Property' && draft.reinsuranceStructure === 'XOL' && (!isEditing.value || priorClass !== 'Property')) draft.propertyXolRules = 'property-xol-v1'
+    else if (name !== 'Property') draft.propertyXolRules = ''
     const record = mdmRecords.value.find((row) => row.entityType === 'class' && row.name === name)
     if (record) draft.classCode = record.code || ''
+    if (name === 'Electronic Equipment') {
+      applyEquipmentType(draft)
+      draft.equipmentCoverage = equipmentCoverageRows(draft.equipmentCoverage, draft.occupation)
+    }
     if (name === 'Product Recall') {
       draft.classCode = 'PR'
       if (!draft.productRecall) {
@@ -1598,7 +1437,7 @@ export function useCaseWorkspace() {
       draft.classCode = 'ST'; draft.taxPct = 1; draft.interest = ''; draft.limitOfLiability = '';
       draft.reinsuredRetention = 'Advice of Reinsured’s retention waived.';
     }
-    if (name === 'Property') {
+    if (['Property', 'Electronic Equipment'].includes(name)) {
       if (!isEditing.value && propertyScope(draft)) draft.reinsurers.forEach(row => {row.paymentTermsDays ??= 90;row.taxPct ??= 1})
     }
     else if (!name) draft.classCode = ''
@@ -1691,7 +1530,15 @@ export function useCaseWorkspace() {
     return isManualClause(normalized) ? 'Manual' : 'Fixed'
   }
 
+  watch(() => draft.occupation, subject => {
+    if (draft.classOfBusiness === 'Electronic Equipment' && draft.equipmentCoverage.length) draft.equipmentCoverage[0].name = subject
+  }, { flush: 'sync' })
+
   function recomputeType() {
+    if (draft.classOfBusiness === 'Electronic Equipment') {
+      applyEquipmentType(draft)
+      return
+    }
     if (recallScope(draft)) { draft.type = 'Product Recall Facultative Reinsurance'; return }
     if (isStandardCgl(draft)) {
       draft.type = cglType({ ...draft, type: '' })
@@ -1712,13 +1559,17 @@ export function useCaseWorkspace() {
       ElMessage.warning('Swiss Re CGL Facility supports Quota Share (QS) only. Remove the Swiss Facility before changing the reinsurance type.')
       return
     }
+    const priorStructure = draft.reinsuranceStructure
     draft.reinsuranceStructure = value || ''
+    if (value === 'XOL' && draft.classOfBusiness === 'Property' && (!isEditing.value || priorStructure !== 'XOL')) draft.propertyXolRules = 'property-xol-v1'
+    else if (value !== 'XOL') draft.propertyXolRules = ''
     if (overseaEnabled(draft) && !isEditing.value) {
       draft.currency = 'USD'
+      draft.newOrRenew ||= 'New'
       draft.ownerPersonnelId ||= auth.principal?.personnelId || auth.principal?.id
       draft.ownerPersonnelName ||= auth.principal?.name || ''
     }
-    const allowed = overseaEnabled(draft) ? overseaClasses : entryClasses
+    const allowed = value === 'XOL' ? ['Commercial General Liability', 'Property'] : overseaEnabled(draft) ? overseaClasses : entryClasses
     if (draft.reinsuranceStructure && !allowed.includes(draft.classOfBusiness)) { draft.classOfBusiness = ''; draft.classCode = '' } 
     if (draft.reinsuranceStructure === 'QS') draft.underlyingLimits = ''
     recomputeType()
@@ -1748,6 +1599,7 @@ export function useCaseWorkspace() {
     const source=initializeConstruction({...payload,...(payload?.draftInput || {})})
     const fresh = emptyDraft()
     Object.assign(fresh, source)
+    if (overseaEnabled(fresh) && !fresh.newOrRenew) fresh.newOrRenew = 'New'
     if (overseaEnabled(source) && !Object.hasOwn(source, 'performanceMonth')) fresh.performanceMonth = String(source.receiptPaymentDate || '').slice(0, 7)
     delete fresh.draftInput
     Object.assign(caseClauseDraft,{code:payload?.pendingClause?.code || '',title:payload?.pendingClause?.title || ''})
@@ -1777,6 +1629,11 @@ export function useCaseWorkspace() {
       .map((row) => ({ ...row, clientKey: clientKey() }))
     fresh.sumInsured = (Array.isArray(source?.sumInsured) && source.sumInsured.length ? source.sumInsured : fresh.sumInsured)
       .map((row) => ({ ...row, clientKey: clientKey() }))
+    fresh.equipmentCoverage = Array.isArray(source?.equipmentCoverage) && source.equipmentCoverage.length ? source.equipmentCoverage.map(row => ({ ...row })) : fresh.equipmentCoverage
+    if (fresh.classOfBusiness === 'Electronic Equipment') {
+      applyEquipmentType(fresh)
+      fresh.equipmentCoverage = equipmentCoverageRows(fresh.equipmentCoverage, fresh.occupation)
+    }
     fresh.coverages = Array.isArray(source?.coverages) ? [...source.coverages] : []
     fresh.coveragesOther = String(source?.coveragesOther || '')
     fresh.coveragesOtherItems = Array.isArray(source?.coveragesOtherItems) ? [...source.coveragesOtherItems] : (fresh.coveragesOther.trim() ? [fresh.coveragesOther.trim()] : [])
@@ -1806,6 +1663,10 @@ export function useCaseWorkspace() {
     if (!row?.caseUid || !['draft', 'posted', 'reversed', 'closed'].includes(row.status)) return
     loading.value = true; shell.error = ''
     try {
+      if (!await workspaceLeases.enterCase(row.caseUid)) {
+        ElMessage.warning(`This case is in use${leaseState.caseHolder ? ` by ${leaseState.caseHolder}` : ''}. You can view it in read-only mode.`)
+        return
+      }
       await loadMasterData({ required: true })
       if (!personnelRecords.value.length) await loadPersonnelOptions()
       const response = await apiFetch('/api/cases?caseUid=' + encodeURIComponent(row.caseUid), { headers: { Accept: 'application/json' } })
@@ -1823,6 +1684,7 @@ export function useCaseWorkspace() {
       activeView.value = 'case-create'
       await nextTick()
       draftAutosave.reset()
+      draftBaseline = draftSignature()
       window.scrollTo({ top: 0 })
     } catch (err) {
       shell.error = err instanceof Error ? err.message : String(err)
@@ -1830,10 +1692,15 @@ export function useCaseWorkspace() {
     } finally { loading.value = false }
   }
 
-  function openCasePreview(row) {
+  async function openCasePreview(row) {
     if (!row?.caseUid) return
-    casePreview.value = row
-    casePreviewVisible.value = true
+    try {
+      const response = await apiFetch('/api/cases?latest=1&caseUid=' + encodeURIComponent(row.caseUid), { headers: { Accept: 'application/json' } })
+      const body = await response.json()
+      if (!response.ok) throw new Error(body.message || body.error || `HTTP ${response.status}`)
+      casePreview.value = body.preview
+      casePreviewVisible.value = true
+    } catch (error) { ElMessage.error(error.message) }
   }
 
   async function openPreviewFullCase() {
@@ -1846,17 +1713,15 @@ export function useCaseWorkspace() {
     if (!row?.caseUid) return
     caseDetailLoading.value = true; shell.error = ''
     try {
+      await workspaceLeases.enterCase(row.caseUid)
       const response = await apiFetch('/api/cases?caseUid=' + encodeURIComponent(row.caseUid), { headers: { Accept: 'application/json' } })
       const body = await response.json()
       if (!response.ok) throw new Error(body.message || body.error || ('HTTP ' + response.status))
       selectedCase.value = body.case
-      claimsState.value = { rootCaseUid: '', rootTwRef: '', rootStatus: '', rootRowVersion: null, currency: '', claims: [], claimLossRecord: [], actions: { canWrite: false } }
+      resetClaims()
       await loadMasterData({ required: true })
       caseDetailTab.value = 'overview'
-      caseDocuments.value = []
-      documentCoverage.value = { offer: false, required: [], covered: [], missing: [], ready: false, selected: [] }
-      signedSlipReminder.value = { complete: false, missing: [], eligibleStatus: false, daysSinceEffective: null, firstReminderOn: '', due: false, today: '', cadenceDays: 7, outboundEnabled: false }
-      resetDocumentForm()
+      resetCaseDocuments({ resetReminder: true })
       caseWorkflow.value = null
       activeView.value = 'case-detail'
       // Word 文件的 AE Email 要靠人員清單補；重新登入／F5／直接連結時清單尚未載入，文件會被擋
@@ -1872,9 +1737,23 @@ export function useCaseWorkspace() {
     if (['draft', 'posted', 'reversed', 'closed'].includes(selectedCase.value?.status)) startEditCase(selectedCase.value)
   }
 
-  function validSumInsuredAmount(value) {
-    const amount = Number(value)
-    return filled(value) && Number.isFinite(amount) && amount > 0
+  async function acquireCurrentCase() {
+    const uid = leaseState.caseUid
+    if (!uid) return
+    try {
+      if (activeView.value === 'case-create') {
+        await ElMessageBox.confirm('Acquiring control reloads the latest case data. Copy any unsaved input before continuing.', 'Acquire control', { confirmButtonText: 'Reload and acquire', cancelButtonText: 'Stay here', type: 'warning' })
+      }
+      if (!await workspaceLeases.acquireCase()) return ElMessage.warning(`This case is still in use${leaseState.caseHolder ? ` by ${leaseState.caseHolder}` : ''}.`)
+      if (activeView.value === 'case-create') await startEditCase({ caseUid: uid, status: editingOriginalStatus.value })
+      else await startViewCase({ caseUid: uid })
+    } catch (error) { if (error instanceof Error) ElMessage.error(error.message) }
+  }
+
+  async function acquireReferenceControl() {
+    try {
+      if (!await workspaceLeases.enterReference()) ElMessage.warning(`The reference list is still in use${leaseState.referenceHolder ? ` by ${leaseState.referenceHolder}` : ''}.`)
+    } catch (error) { ElMessage.error(error.message) }
   }
 
   function collectPayloadAnnounceIssues(value, generic = false) {
@@ -1900,9 +1779,9 @@ export function useCaseWorkspace() {
       if (!filled(value?.endoText)) add('Endorsement wording')
     }
     const situations = Array.isArray(value?.situations) ? value.situations : []
-    if (!situations.length && !recallScope(value)) add(isStandardCgl(value) ? 'Principal Address' : 'Situation')
+    if (!situations.length && !recallScope(value) && !cglXolScope(value)) add(isStandardCgl(value) ? 'Principal Address' : 'Situation')
     situations.forEach((row, index) => {
-      if (recallScope(value) && !filled(row?.address) && !filled(row?.postcode)) return
+      if ((recallScope(value) || cglXolScope(value)) && !filled(row?.address) && !filled(row?.postcode)) return
       if (!filled(row?.address)) add(isStandardCgl(value) ? `Principal Address ${index + 1}` : `Situation ${index + 1} Risk Address`)
       if (!validPostcode(row?.postcode, value)) add(`${isStandardCgl(value) ? 'Principal Address' : 'Situation'} ${index + 1} Postcode`)
     })
@@ -1912,17 +1791,20 @@ export function useCaseWorkspace() {
       if (!filled(row?.name)) add(`Reinsurer ${index + 1}`)
       if (!filled(row?.sharePct)) add(`Reinsurer ${index + 1} Order hereon`)
       if (!overseaEnabled(value) && !filled(row?.premium)) add(`Reinsurer ${index + 1} Premium`)
-      if (!overseaEnabled(value) && !filled(row?.riCommPct)) add(`Reinsurer ${index + 1} Deductions`)
+      if (!overseaEnabled(value) && !cglXolScope(value) && !filled(row?.riCommPct)) add(`Reinsurer ${index + 1} Deductions`)
       if (!overseaEnabled(value) && !filled(row?.taxPct)) add(`Reinsurer ${index + 1} Tax`)
       if (isAuwReinsurer(row?.name)) {
         if (row.foreignBroker !== AUW_FOREIGN_BROKER) add(`Reinsurer ${index + 1} Foreign RI Broker must be Howden Specialty Limited for AUW`)
         if (filled(row?.taxPct) && Number(row.taxPct) !== 0) add(`Reinsurer ${index + 1} Tax must be 0% for AUW`)
       }
     });
-    [['limitOfLiability', liabilityLimitLabel(value)], ...(!recallScope(value) ? [['deductibles', 'Deductibles']] : []), ['originalConditions', 'Original Conditions'], ...((isStandardCgl(value) || recallScope(value) || value?.classOfBusiness === 'Stock Throughput') ? [] : [['occupation', 'Occupation'], ['construction', 'Construction']])]
-      .forEach(([field, label]) => { if (field === 'originalConditions' && allSumInsuredFacility(value)) return; if (!filled(value?.[field])) add(label) })
+    [['limitOfLiability', liabilityLimitLabel(value)], ...(!recallScope(value) && !cglXolScope(value) ? [['deductibles', 'Deductibles']] : []), ['originalConditions', 'Original Conditions'], ...((isStandardCgl(value) || recallScope(value) || value?.classOfBusiness === 'Stock Throughput') ? [] : [['occupation', value?.classOfBusiness === 'Electronic Equipment' ? 'Subject Matter Insured' : 'Occupation'], ...(value?.classOfBusiness === 'Electronic Equipment' ? [] : [['construction', 'Construction']])])]
+      .forEach(([field, label]) => { if (field === 'originalConditions' && allSumInsuredFacility(value) && !cglQsScope(value) && !cglXolScope(value)) return; if (!filled(value?.[field])) add(label) })
+    if ((cglQsScope(value) || cglXolScope(value)) && !filled(value?.originalExclusions)) add('Original Exclusions')
     if (!isStandardCgl(value) && !recallScope(value) && value?.classOfBusiness !== 'Stock Throughput' && value?.basisOfValuation === 'Other' && !filled(value?.basisOfValuationOther)) add('Basis of Valuation — Other')
-    if (!isStandardCgl(value) && !recallScope(value) && value?.classOfBusiness !== 'Stock Throughput') {
+    if (value?.classOfBusiness === 'Electronic Equipment') {
+      equipmentCoverageIssues(value.equipmentCoverage).forEach(add)
+    } else if (!isStandardCgl(value) && !recallScope(value) && value?.classOfBusiness !== 'Stock Throughput') {
     const sumInsured = Array.isArray(value?.sumInsured) ? value.sumInsured : []
     if (!sumInsured.length) add('Breakdown of Sum Insured')
     sumInsured.forEach((row, index) => {
@@ -1932,6 +1814,7 @@ export function useCaseWorkspace() {
     sumInsuredPlacementIssues(value).forEach(issue => add(issue.label))
     }
     cglUnderlyingIssues(value).forEach(issue => add(issue.label))
+    cglXolIssues(value).forEach(issue => add(issue.label))
     cglTypeIssues(value).forEach(issue => add(issue.label))
     cglRiskDetailsIssues(value).forEach(issue => add(issue.label))
     cglInformationIssues(value).forEach(issue => add(issue.label))
@@ -1979,7 +1862,7 @@ export function useCaseWorkspace() {
     return adjustClientIssues(value, issues.concat(shareClientIssues(value, storedValue).map(i => i.label)), true)
   }
 
-  function validPostcode(value, caseData = draft) { if((cglQsScope(caseData) || recallScope(caseData)) && !filled(value))return true; return (propertyScope(caseData) || caseData?.classOfBusiness === 'Stock Throughput') ? propertyPostcode(value) : /^\d{3,6}$/.test(String(value || '').trim()) }
+  function validPostcode(value, caseData = draft) { if((cglQsScope(caseData) || cglXolScope(caseData) || recallScope(caseData)) && !filled(value))return true; return (propertyScope(caseData) || caseData?.classOfBusiness === 'Stock Throughput') ? propertyPostcode(value) : /^\d{3,6}$/.test(String(value || '').trim()) }
   function validPositiveInteger(value) {
     const number = Number(value)
     return filled(value) && Number.isInteger(number) && number > 0
@@ -2035,7 +1918,7 @@ export function useCaseWorkspace() {
     const add = (section, label) => {
       if (draft.parentTwRef && ['Case Owner', 'Account Executive'].includes(label)) section = 'personnel'
       if (draft.parentTwRef && ['Endorsement effective date', 'At least one endorsement type', 'Endorsement wording'].includes(label)) section = 'endorsementDetails'
-      const combined = draft.classOfBusiness === 'Property'
+      const combined = ['Property', 'Electronic Equipment'].includes(draft.classOfBusiness)
         ? ['occupation', 'sumInsured', 'loss', 'specialAgreement'].includes(section)
         : isCglInformation.value && ['loss', 'specialAgreement'].includes(section)
       issues.push({ section: combined ? 'information' : section, label })
@@ -2059,9 +1942,9 @@ export function useCaseWorkspace() {
       if (!Array.isArray(draft.endoTypes) || !draft.endoTypes.length) add('risk', 'At least one endorsement type')
       if (!filled(draft.endoText)) add('risk', 'Endorsement wording')
     }
-    if (!draft.situations.length && !recallScope(draft)) add('risk', isCglInformation.value ? 'Principal Address' : 'Situation')
+    if (!draft.situations.length && !recallScope(draft) && !cglXolScope(draft)) add('risk', isCglInformation.value ? 'Principal Address' : 'Situation')
     draft.situations.forEach((row, index) => {
-      if (recallScope(draft) && !filled(row.address) && !filled(row.postcode)) return
+      if ((recallScope(draft) || cglXolScope(draft)) && !filled(row.address) && !filled(row.postcode)) return
       if (!filled(row.address)) add('risk', isCglInformation.value ? `Principal Address ${index + 1}` : `Situation ${index + 1} Risk Address`)
       if (!validPostcode(row.postcode)) add('risk', `${isCglInformation.value ? 'Principal Address' : 'Situation'} ${index + 1} Postcode`)
     })
@@ -2073,13 +1956,17 @@ export function useCaseWorkspace() {
     })
 
     if (!filled(draft.limitOfLiability)) add('terms', liabilityLimitLabel(draft))
-    if (!recallScope(draft) && !filled(draft.deductibles)) add('terms', 'Deductibles')
-    if (!allFacilityReinsurers.value && !filled(draft.originalConditions)) add('terms', 'Original Conditions')
+    if (!recallScope(draft) && !cglXolScope(draft) && !filled(draft.deductibles)) add('terms', 'Deductibles')
+    if ((cglQsScope(draft) || cglXolScope(draft)) && !filled(draft.originalExclusions)) add('terms', 'Original Exclusions')
+    if ((!allFacilityReinsurers.value || cglQsScope(draft) || cglXolScope(draft)) && !filled(draft.originalConditions)) add('terms', 'Original Conditions')
     if (!isCglInformation.value && !recallScope(draft) && !isStp(draft) && draft.basisOfValuation === 'Other' && !filled(draft.basisOfValuationOther)) add('terms', 'Basis of Valuation — Other')
     if (!isCglInformation.value && !recallScope(draft) && !isStp(draft)) {
-    if (!filled(draft.occupation)) add('occupation', 'Occupation')
-    if (!filled(draft.construction)) add('occupation', 'Construction')
+    if (!filled(draft.occupation)) add('occupation', draft.classOfBusiness === 'Electronic Equipment' ? 'Subject Matter Insured' : 'Occupation')
+    if (draft.classOfBusiness !== 'Electronic Equipment' && !filled(draft.construction)) add('occupation', 'Construction')
 
+    if (draft.classOfBusiness === 'Electronic Equipment') {
+      equipmentCoverageIssues(draft.equipmentCoverage).forEach(label => add('sumInsured', label))
+    } else {
     if (!draft.sumInsured.length) add('sumInsured', 'Breakdown of Sum Insured')
     draft.sumInsured.forEach((row, index) => {
       if (!filled(row.category)) add('sumInsured', `Sum insured ${index + 1} Interest insured`)
@@ -2087,7 +1974,13 @@ export function useCaseWorkspace() {
     })
     sumInsuredPlacementIssues(draft).forEach(issue => add('sumInsured', issue.label))
     }
+    }
     cglUnderlyingIssues(draft).forEach(issue => add('terms', issue.label))
+    cglXolIssues(draft).forEach(issue => add('terms', issue.label))
+    if (draft.propertyXolRules === 'property-xol-v1' && draft.reinsuranceStructure === 'XOL') {
+      if (!filled(draft.propertyXolExcess) || Number(draft.propertyXolExcess) < 0) add('terms', 'Excess of must be 0 or greater.')
+      if (Number(draft.limitOfLiability) <= 0) add('terms', 'Limit of Liability must be greater than 0.')
+    }
     cglTypeIssues(draft).forEach(issue => add('risk', issue.label))
     cglRiskDetailsIssues(draft).forEach(issue => add('risk', issue.label))
     cglInformationIssues(draft).forEach(issue => add('information', issue.label))
@@ -2134,9 +2027,7 @@ export function useCaseWorkspace() {
     if (body.case?.caseUid !== editingCaseUid.value || body.case.status !== 'draft') throw new Error('The case changed. Reload before reviewing evidence.')
     selectedCase.value = body.case
     editingRowVersion.value = Number(body.case.rowVersion)
-    caseDocuments.value = []
-    documentCoverage.value = { offer: false, required: [], covered: [], missing: [], ready: false, selected: [] }
-    resetDocumentForm()
+    resetCaseDocuments()
     announceConfirmed.value = false
     await loadCaseDocuments()
     editingEndorsementSection.value = ''
@@ -2226,7 +2117,9 @@ export function useCaseWorkspace() {
       )
     } catch (_) { return }
     recycleSaving.value = true
+    const temporaryLease = leaseState.caseUid !== row.caseUid
     try {
+      if (!await workspaceLeases.enterCase(row.caseUid)) throw new Error(`This case is in use${leaseState.caseHolder ? ` by ${leaseState.caseHolder}` : ''}.`)
       await jsonOrThrow(await apiFetch('/api/draft-recycle-bin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -2237,6 +2130,7 @@ export function useCaseWorkspace() {
     } catch (err) {
       reportWriteError(err, () => loadData())
     } finally {
+      if (temporaryLease) await workspaceLeases.releaseCase()
       recycleSaving.value = false
     }
   }
@@ -2338,7 +2232,9 @@ export function useCaseWorkspace() {
       await loadMasterData({ required: true })
       const body = await saveWithInsuredMerge('/api/cases', updating
         ? {caseUid:editingCaseUid.value,rowVersion:editingRowVersion.value,case:plainDraft(),endorsementUnlocked:endorsementFieldsUnlocked.value,reason:changeReason,reverseCorrectionConfirmed:wasReversed,insuredMasterVersion:editingInsuredMaster.value?.rowVersion}
-        : {case:plainDraft()}, updating ? 'PUT' : 'POST')
+        : {case:plainDraft(),workspaceToken:draftWorkspaceToken}, updating ? 'PUT' : 'POST')
+      if (body.workspaceLease) await workspaceLeases.enterCase(body.case.caseUid, body.workspaceLease)
+      draftBaseline = draftSignature()
       if (stayInForm) {
         editingCaseUid.value = body.case.caseUid
         editingRowVersion.value = Number(body.case.rowVersion)
@@ -2361,6 +2257,7 @@ export function useCaseWorkspace() {
         resetDraft()
         await startViewCase(savedCase)
       } else {
+        await workspaceLeases.releaseCase()
         activeView.value = 'cases'
         resetDraft()
         window.scrollTo({ top: 0 })
@@ -2376,14 +2273,16 @@ export function useCaseWorkspace() {
     saving.value = true
     try {
       const updating = Boolean(editingCaseUid.value)
-      const payload = { case: JSON.parse(JSON.stringify(draft)) }
+      const payload = { case: JSON.parse(JSON.stringify(draft)), workspaceToken: draftWorkspaceToken }
       if (updating) { payload.caseUid = editingCaseUid.value; payload.rowVersion = Number(editingRowVersion.value) }
-      await jsonOrThrow(await apiFetch('/api/facility-placement', {
+      const result = await jsonOrThrow(await apiFetch('/api/facility-placement', {
         method: updating ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(payload)
       }))
+      if (result.workspaceLease) await workspaceLeases.enterCase(result.case.caseUid, result.workspaceLease)
       ElMessage.success(updating ? 'Facility Draft updated.' : 'Facility Draft saved.')
       resetDraft()
+      await workspaceLeases.releaseCase()
       activeView.value = 'cases'
       await loadData()
     } catch (err) { reportWriteError(err, () => loadData()) }
@@ -2391,10 +2290,10 @@ export function useCaseWorkspace() {
   }
 
   // 在案件畫面時再按一次左側「Account List」：回到列表（Alpha 的 selectView('cases')）
-  watch(() => shell.navClicks, () => {
-    if (activeView.value === 'case-create') resetDraft()
-    backToCases()
-    loadData()
+  watch(() => shell.navClicks, async () => {
+    if (activeView.value === 'case-create') { await cancelNewCase(); return }
+    await backToCases()
+    await loadData()
   })
 
   // Accounting 的「開啟案件」：/cases?case=<caseUid>&tab=soa（Alpha 的 openAccountingCase）
@@ -2419,9 +2318,16 @@ export function useCaseWorkspace() {
   }
 
   onMounted(async () => {
+    workspaceLeases.start()
     await loadData()
     await openFromQuery()
   })
+  onBeforeRouteLeave(() => mayLeaveDraft())
+  function warnUnsavedBeforeUnload(event) {
+    if (activeView.value === 'case-create' && (relaxedDraft.value ? draftAutosave.isDirty() : draftSignature() !== draftBaseline)) {
+      event.preventDefault(); event.returnValue = ''
+    }
+  }
   watch(activeView,value=>{if(value!=='case-create' && route.query.draft)void router.replace({path:'/cases'})})
 
   let clauseTitleRefresh = null
@@ -2433,18 +2339,23 @@ export function useCaseWorkspace() {
     finally { refreshingClauseTitles = false }
   }
   onMounted(() => {
+    window.addEventListener('beforeunload', warnUnsavedBeforeUnload)
+    window.addEventListener('pagehide', workspaceLeases.stop)
     window.addEventListener('focus', refreshVisibleClauseTitles)
     document.addEventListener('visibilitychange', refreshVisibleClauseTitles)
     clauseTitleRefresh = window.setInterval(refreshVisibleClauseTitles, 30000)
   })
   onBeforeUnmount(() => {
+    workspaceLeases.stop()
+    window.removeEventListener('beforeunload', warnUnsavedBeforeUnload)
+    window.removeEventListener('pagehide', workspaceLeases.stop)
     window.removeEventListener('focus', refreshVisibleClauseTitles)
     document.removeEventListener('visibilitychange', refreshVisibleClauseTitles)
     window.clearInterval(clauseTitleRefresh)
   })
 
   return {
-    insuranceValidationIssues, can, activeView, currentHeader, loading, saving, saveMessage,
+    insuranceValidationIssues, can, activeView, currentHeader, loading, saving, saveMessage, leaseState, workspaceLeases, newPageToken, acquireCurrentCase, acquireReferenceControl,
     onAggregateInput, followCglAggregate, insuranceIssues, markRenewalPremium, isCglInformation, isStandardCgl, cglInformationIssues, displayTwRef, isAuwReinsurer, isAllianzReinsurer, isAllianzTarget, hasAllianz, isGreatAmericanTarget, hasGreatAmerican, isQbeTarget, hasQbe, isPureAuwCase, requiresManualTwRef, hasManualTwRefReinsurer, filters, filteredCases, draft, openSections, startNewCase, cancelNewCase, onPolicyFromChange, onPolicyFromTimeChange,
     recycleSaving, recycleDraft,
     addSituation, removeSituation, addReinsurer, removeReinsurer, addSumInsured, removeSumInsured,

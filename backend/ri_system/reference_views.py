@@ -36,6 +36,13 @@ MANUALS = {
     'auw-accounting': 'Syndicate_609_AUW_Facility_PD_Exclusive_Rules_2026-10-29.docx',
     'great-american-questionnaire': 'Great_American_Facility_PD_Exclusive_Rules_2026-10-29.docx',
     'allianz-questionnaire': 'Allianz_Facility_PD_Exclusive_Rules_2026-10-30.docx',
+    'sample-cover-property-qs': 'SAMPLE_Cover_Note_Property_QS.docx',
+    'sample-cover-cgl-qs': 'SAMPLE_Cover_Note_CGL_QS.docx',
+    'sample-cover-recall-qs': 'SAMPLE_Cover_Note_Product_Recall_QS.docx',
+    'sample-cover-stp-qs': 'SAMPLE_Cover_Note_Stock_Throughput_QS.docx',
+    'sample-cover-equipment-qs': 'SAMPLE_Cover_Note_Electronic_Equipment_QS.docx',
+    'sample-cover-property-xol': 'SAMPLE_Cover_Note_Property_XOL.docx',
+    'sample-cover-cgl-xol': 'SAMPLE_Cover_Note_CGL_XOL.docx',
 }
 OFFICE = {
     'docx': ('word/document.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
@@ -70,10 +77,18 @@ MANUAL_DOWNLOAD_NAMES = {
     'auw-accounting': 'Syndicate 609 AUW Facility - PD 專屬規則.docx',
     'great-american-questionnaire': 'Great American Facility - PD 專屬規則_2026-10-29.docx',
     'allianz-questionnaire': 'Allianz Facility - PD 專屬規則_2026-10-30.docx',
+    'sample-cover-property-qs': 'SAMPLE_Cover_Note_Property_QS.docx',
+    'sample-cover-cgl-qs': 'SAMPLE_Cover_Note_CGL_QS.docx',
+    'sample-cover-recall-qs': 'SAMPLE_Cover_Note_Product_Recall_QS.docx',
+    'sample-cover-stp-qs': 'SAMPLE_Cover_Note_Stock_Throughput_QS.docx',
+    'sample-cover-equipment-qs': 'SAMPLE_Cover_Note_Electronic_Equipment_QS.docx',
+    'sample-cover-property-xol': 'SAMPLE_Cover_Note_Property_XOL.docx',
+    'sample-cover-cgl-xol': 'SAMPLE_Cover_Note_CGL_XOL.docx',
 }
 
 
-MANUAL_RELEASE_DATES = {'mdm': '2026-11-24', 'schema': '2026-11-24', 'auw-accounting': '2026-10-29', 'swiss-cgl': '2026-10-29', 'swiss-pd': '2026-10-29', 'qbe-pd': '2026-10-29', 'great-american-questionnaire': '2026-10-29', 'allianz-questionnaire': '2026-10-30'}
+MANUAL_RELEASE_DATES = {'mdm': '2026-12-01', 'schema': '2026-12-01', 'auw-accounting': '2026-10-29', 'swiss-cgl': '2026-10-29', 'swiss-pd': '2026-10-29', 'qbe-pd': '2026-10-29', 'great-american-questionnaire': '2026-10-29', 'allianz-questionnaire': '2026-10-30'}
+MANUAL_RELEASE_DATES.update({key: '2026-11-29' for key in ['sample-cover-property-qs', 'sample-cover-cgl-qs', 'sample-cover-recall-qs', 'sample-cover-stp-qs', 'sample-cover-equipment-qs', 'sample-cover-property-xol', 'sample-cover-cgl-xol']})
 
 def manual_row(key):
     return {'id': key, 'filename': MANUAL_DOWNLOAD_NAMES[key], 'release_date': MANUAL_RELEASE_DATES[key], 'kind': 'manual'}

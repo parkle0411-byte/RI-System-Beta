@@ -40,7 +40,7 @@ def newpost(name,inst=False,currency='TWD'):
  serial+=1
  ris=[dict(name=name,sharePct=60,premium=800,riCommPct=0,taxPct=0,paymentTermsDays=30),dict(name='AG Ordinary B',sharePct=40,premium=800,riCommPct=0,taxPct=0,paymentTermsDays=45)]
  kw=dict(ae=staff.name,ownerPersonnelId=staff.pk,currency=currency,originalPremium=1000,riCommPct=0,taxPct=0,reinsurers=ris,manualTwRef='AG-AUW-'+str(serial))
- if inst:kw.update(installmentEnabled=True,performanceInstallments=[dict(id='I1',premium=400,paymentBaseDate='2026-03-01',performanceMonth=month,paymentTermsDays=30,reinsurerPaymentTerms={'r1':30,'r2':45}),dict(id='I2',premium=600,paymentBaseDate='2026-12-01',performanceMonth='2026-12',paymentTermsDays=60,reinsurerPaymentTerms={'r1':45,'r2':60})])
+ if inst:kw.update(installmentEnabled=True,performanceInstallments=[dict(id='I1',premium=400,paymentBaseDate='2026-03-01',performanceMonth=month,paymentTermsDays=30,reinsurerPaymentTerms={'r1':30,'r2':45}),dict(id='I2',premium=600,paymentBaseDate=future_month+'-01',performanceMonth=future_month,paymentTermsDays=60,reinsurerPaymentTerms={'r1':45,'r2':60})])
  return posted(sales,**kw)
 
 def claim_action(client,c,action,**extra):
@@ -49,6 +49,8 @@ def claim_action(client,c,action,**extra):
 with transaction.atomic():
  try:
   serial=0;month=timezone.localtime().strftime('%Y-%m')
+  year, month_number = map(int, month.split('-'))
+  future_month = f'{year + (month_number == 12):04d}-{month_number % 12 + 1:02d}'
   staff=person('sales','reinsurance',name='AG Executive',email='ae@ag.test',supervisor_email='supervisor@ag.test',is_split_eligible=True)
   supervisor=person('general_manager','reinsurance',name='AG Supervisor',email='supervisor@ag.test')
   accountant=person('accounting','finance',name='AG Accountant',email='finance@ag.test')
@@ -154,7 +156,7 @@ with transaction.atomic():
   final=newpost('AG Production RI',inst=True,currency='USD')
   Case.objects.exclude(pk=final.pk).update(is_archived=True,archived_at=timezone.now(),archived_by='qa')
   FxRate.objects.create(year_month=month,currency='USD',rate=32,created_by='qa',updated_by='qa')
-  FxRate.objects.create(year_month='2026-12',currency='USD',rate=35,created_by='qa',updated_by='qa')
+  FxRate.objects.create(year_month=future_month,currency='USD',rate=35,created_by='qa',updated_by='qa')
   r=accounting_get(fin, '?view=list');rows_=[x for x in r.json()['transactionRows'] if x['caseUid']==str(final.case_uid)]
   check('Accounting estimates with the latest month at or before the current month (future rate ignored, 2026-11-14)',r.status_code==200 and bool(rows_) and all(x['fxEstimated'] and x['fxRate']==32 and x['fxMonth']==month for x in rows_),rows_[:1])
   preview_=call(finm,'get','/api/production-report?month='+month).json();sig=preview_['sourceSignature']

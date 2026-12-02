@@ -36,7 +36,9 @@ with sync_playwright() as pw:
    f=field(page,f'Installment {n} Receipt / Payment Date').locator('input');f.fill(stamp);f.press('Enter');page.keyboard.press('Escape')
   check('endorsement accepts installment dates '+str(amount))
   with page.expect_response(lambda r:r.url.endswith('/api/cases') and r.request.method=='PUT') as saved:page.get_by_role('button',name='Save changes',exact=True).last.click()
-  check('signed endorsement saves '+str(amount),saved.value.status==200);child_uid=saved.value.json()['case']['caseUid'];page.goto('http://nginx/cases?case='+child_uid)
+  check('signed endorsement saves '+str(amount),saved.value.status==200);child_uid=saved.value.json()['case']['caseUid']
+  # Saving opens the endorsement detail in the same page and keeps its case lease.
+  expect(page.get_by_test_id('oversea-broker-evidence')).to_be_visible()
   expect(page.get_by_test_id('oversea-business-summary')).to_contain_text('100% Premium Adjustment');check('signed premium adjustment saved '+str(premium_adjustment),request(page,'/api/cases?caseUid='+child_uid,None,'GET')['body']['case']['payload']['premiumAdjustment']==premium_adjustment)
   upload_broker_note(page, 'Credit Note' if index==0 else 'Debit Note', 'endorsement-note.pdf')
   page.get_by_role('button',name='Review & Announce',exact=True).click();dialog=page.locator('.announce-dialog');dialog.locator('.announce-attestation').click();dialog.get_by_role('button',name='Announce',exact=True).click();waitapi(page)

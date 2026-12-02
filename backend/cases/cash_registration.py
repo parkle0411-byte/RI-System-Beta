@@ -12,6 +12,7 @@ import uuid
 from django.db import IntegrityError, transaction
 from rest_framework.response import Response
 
+from .calendar_dates import is_calendar_date
 from .cash_ledger import amount, cents, objects, transaction_details
 
 
@@ -27,7 +28,7 @@ def _signature(actor, body, row, value):
 
 
 def register_accounts(view, request, body):
-    from .accounting_views import _can_edit, _real_date
+    from .accounting_views import _can_edit
     from .finance_workflow import counterparty, fail, register_cash_group
     from .models import Case
     from legacy.models import LegacyTransaction
@@ -38,7 +39,7 @@ def register_accounts(view, request, body):
         return fail('permission_denied', 'Finance access is required.', 403)
     reference = str(body.get('reference') or '').strip()
     note = str(body.get('note') or '').strip()
-    if not _real_date(body.get('paymentDate')) or not (reference or note) or len(reference) > 200 or len(note) > 1000:
+    if not is_calendar_date(body.get('paymentDate')) or not (reference or note) or len(reference) > 200 or len(note) > 1000:
         return fail('payment_details_required', 'Enter a valid date and an Accounting Dept. Ref. or note.', 400)
     allocations = body.get('allocations')
     try:

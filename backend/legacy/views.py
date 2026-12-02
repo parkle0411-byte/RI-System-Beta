@@ -26,7 +26,7 @@ class TransactionsView(NoStoreMixin,APIView):
             value['original']=t.original
             if t.data.get('kind')=='claim' and str(t.data.get('lossNo') or '').strip():
                 value['lossGroup']=loss_group(t)
-            value['audit']=[dict(action=e.action,actor=e.actor_name,at=e.occurred_at.isoformat(),reason=e.reason)
+            value['audit']=[dict(action=e.action,actor=e.actor_name,at=e.occurred_at.isoformat(),reason=e.reason,changes=(e.after or {}).get('changes') or {})
                 for e in sorted_rows(LegacyAudit.objects.filter(entity=str(t.uid)),'occurred_at')]
             return Response(value)
         q=str(request.query_params.get('q') or '').strip()[:200]

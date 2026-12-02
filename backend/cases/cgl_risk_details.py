@@ -40,7 +40,7 @@ def normalize_risk_details(payload, errors, *, text):
 
 
 def multi_other(payload):
-    return is_standard_cgl(payload) and str(payload.get('reinsuranceStructure') or '').upper() in ('QS', 'FACULTATIVE')
+    return is_standard_cgl(payload) and str(payload.get('reinsuranceStructure') or '').upper() in ('QS', 'FACULTATIVE', 'XOL')
 
 
 def other_items(payload):
@@ -100,6 +100,8 @@ def cgl_type_prefix(payload):
     if explicit:
         return explicit
     stored = re.sub(WS_CLASS + r'+as original$', '', js_trim(js_to_string(js_or(payload.get('type'), ''))), flags=re.I | re.A)
+    if stored.startswith('Excess of Loss ') and stored.endswith(_TYPE_SUFFIXES['QS']):
+        return js_trim(stored[len('Excess of Loss '):-len(_TYPE_SUFFIXES['QS'])])
     for suffix in (_TYPE_SUFFIXES['XOL'], _TYPE_SUFFIXES['QS']):
         if stored.endswith(suffix):
             return js_trim(stored[:-len(suffix)])
@@ -110,7 +112,11 @@ def cgl_type(payload):
     prefix = cgl_type_prefix(payload)
     structure = js_trim(js_to_string(js_or(payload.get('reinsuranceStructure'), ''))).upper()
     suffix = _TYPE_SUFFIXES.get(structure, _TYPE_SUFFIXES['QS'])
-    return f'{prefix} {suffix} as original' if prefix else ''
+    if not prefix:
+        return ''
+    if structure == 'XOL':
+        return f'Excess of Loss {prefix} Facultative Reinsurance as original'
+    return f'{prefix} {suffix} as original'
 
 
 def type_issues(payload):

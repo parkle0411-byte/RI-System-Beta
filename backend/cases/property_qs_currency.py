@@ -6,8 +6,8 @@ ALLOWED = frozenset(('TWD', 'USD'))
 
 def scope(payload):
     return (isinstance(payload, dict)
-            and str(payload.get('classOfBusiness') or '').strip().casefold() == 'property'
-            and str(payload.get('reinsuranceStructure') or '').strip().upper() in ('QS', 'FACULTATIVE'))
+            and str(payload.get('classOfBusiness') or '').strip().casefold() in ('property', 'electronic equipment')
+            and str(payload.get('reinsuranceStructure') or '').strip().upper() in ('QS', 'FACULTATIVE') or isinstance(payload, dict) and payload.get('propertyXolRules') == 'property-xol-v1' and str(payload.get('classOfBusiness') or '').strip().casefold() == 'property' and str(payload.get('reinsuranceStructure') or '').strip().upper() == 'XOL')
 
 
 def invalid(payload, existing=None):

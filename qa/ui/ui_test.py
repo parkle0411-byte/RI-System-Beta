@@ -148,6 +148,10 @@ def logout(page):
     # Leaving the editor flushes delayed draft saves before invalidating its session.
     # Keep console checks intact: no application requests should outlive logout.
     page.locator(".nav-item", has_text="Dashboard").click()
+    page.wait_for_timeout(100)
+    pending = page.locator('.el-message-box:visible').filter(has_text='There are unsaved changes')
+    if pending.count():
+        pending.get_by_role('button', name='Discard and leave').click()
     page.wait_for_url(BASE + "/dashboard")
     wait_api_idle(page)
     page.locator(".page-header button", has_text="Log out").click()
@@ -155,7 +159,13 @@ def logout(page):
 
 
 def nav(page, label):
-    page.locator(".nav-item", has_text=label).click()
+    if label == "FX Rates":
+        page.locator(".nav-item", has_text="Production Report").click()
+        page.get_by_role("tab", name="FX Rates", exact=True).click()
+    else:
+        page.locator(".nav-item", has_text=label).click()
+        if label == "Production Report":
+            page.get_by_role("tab", name="Production Report", exact=True).click()
     page.wait_for_timeout(700)
 
 
@@ -180,7 +190,7 @@ def phase_a(page):
     page.locator(".rdash").wait_for()
     check("admin lands on the first navigation entry (Dashboard)", page.url.endswith("/dashboard") and page.get_by_text("Total Bound YTD").is_visible(), page.url)
     labels = page.locator(".nav-item span:not(.nav-phase)").all_inner_texts()
-    check("sidebar shows unified Master Data Management for an admin", labels == ["Dashboard", "Account List", "Legacy Data (Old Register)", "Master Data Management", "Personnel & Accounts", "Production Report", "Accounting", "FX Rates", "Draft Recycle Bin", "System Reference Data", "Audit Log"], labels)
+    check("sidebar shows unified Master Data Management for an admin", labels == ["Dashboard", "Account List", "Legacy Data (Old Register)", "Master Data Management", "Personnel & Accounts", "Production Report", "Accounting", "Draft Recycle Bin", "System Reference Data", "Audit Log"], labels)
     for label, marker in [("Account List", "All cases"), ("Master Data Management", "Reinsurers ("), ("Personnel & Accounts", "Personnel roster"),
                           ("FX Rates", "Official monthly rates"), ("Draft Recycle Bin", "Retained Drafts"), ("Audit Log", "Audit events"),
                           ("Production Report", "Versioned monthly close"), ("Accounting", "Unreconciled Transactions (")]:   # 2026-11-13：Accounting 預設開在 Unreconciled
@@ -191,7 +201,7 @@ def phase_a(page):
     # ---------------- 業務人員：新增草稿 ----------------
     login(page, "ui.sales")
     labels = page.locator(".nav-item span:not(.nav-phase)").all_inner_texts()
-    check("sales sees Dashboard, Account List, MDM, Production, Accounting (read-only, 2026-09-27), FX", labels == ["Dashboard", "Account List", "Legacy Data (Old Register)", "Master Data Management", "Production Report", "Accounting", "FX Rates"], labels)
+    check("sales sees Dashboard, Account List, MDM, Production, Accounting (read-only, 2026-09-27), FX", labels == ["Dashboard", "Account List", "Legacy Data (Old Register)", "Master Data Management", "Production Report", "Accounting"], labels)
     nav(page, "Account List")
     page.get_by_role("button", name="+ New case").click()
     page.locator(".case-form").wait_for()

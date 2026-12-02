@@ -3,8 +3,9 @@ import { apiFetch } from '../../api'
 const pendingFiles = new Map()
 
 export function usesStoredQsWord(kind, c) {
-  return ['cover', 'debit'].includes(kind) && c?.reinsuranceStructure === 'QS' && !c?.parentTwRef
-    && (['PD', 'ST'].includes(c?.classCode) || ['Property', 'Stock Throughput'].includes(c?.classOfBusiness))
+  if (c?.classOfBusiness === 'Commercial General Liability' && c?.reinsuranceStructure === 'XOL') return ['cover','debit','credit','endorsement'].includes(kind)
+  return ['cover', 'debit'].includes(kind) && (c?.reinsuranceStructure === 'QS' || c?.propertyXolRules === 'property-xol-v1' && c?.reinsuranceStructure === 'XOL') && !c?.parentTwRef
+    && (['PD', 'ST'].includes(c?.classCode) || ['Property', 'Stock Throughput', 'Electronic Equipment'].includes(c?.classOfBusiness))
 }
 
 export async function readDocumentError(response, fallback) {
@@ -41,7 +42,7 @@ export async function saveAndDownloadQsWord(kind, c, generate) {
     pendingFiles.delete(key)
     file = {
       signature, blob: await generate(), id: generationId(),
-      filename: window.RIDocx[kind === 'cover' ? 'coverFilename' : 'debitFilename'](c),
+      filename: window.RIDocx[{cover:'coverFilename',debit:'debitFilename',credit:'creditFilename',endorsement:'endorsementFilename'}[kind]](c),
     }
     pendingFiles.set(key, file)
   }

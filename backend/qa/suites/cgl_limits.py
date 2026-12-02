@@ -40,47 +40,38 @@ try:
     client=Client(enforce_csrf_checks=True,HTTP_HOST='localhost',raise_request_exception=False);client.force_login(user)
     def call(method,path,body):
         client.get('/api/auth/csrf');return getattr(client,method)(path,data=json.dumps(body),content_type='application/json',HTTP_X_CSRFTOKEN=client.cookies['csrftoken'].value)
-    base=ready();base.update(ownerPersonnelId=person.pk,aePersonnelId=person.pk,ae=person.name)
-    for aggregate in [None,'',0,1234567.89]:
-        for sub in ['', '  \n\t ', 'Medical USD25,000\n附加 & wording']:
-            result=normalize_draft({**base,'aggregateLimit':aggregate,'subLimits':sub})
-            check('valid optionals '+repr((aggregate,sub)),not result['errors'] and not validate_announce_ready(result['value']),result)
-            if aggregate==0:check('legacy aggregate zero defaults to Limit',result['value']['aggregateLimit']==base['limitOfLiability'])
-    for raw in [None,'','  \t\n ','\ufeff']:
-        p={**base,'underlyingLimits':raw};result=normalize_draft(p)
-        check('blank underlying draft accepted '+repr(raw),not result['errors'],result['errors'])
-        check('XOL readiness blocks blank underlying '+repr(raw),[i for i in validate_announce_ready(result['value']) if i['field']=='underlyingLimits']==[dict(field='underlyingLimits',label='Underlying Limits')])
-    p={**base};p.pop('underlyingLimits');check('missing underlying field blocked',bool(underlying_issues(p)))
-    for structure in ['QS','FACULTATIVE']:
-        p={**base,'reinsuranceStructure':structure,'underlyingLimits':'STALE QS UNDERLYING'};result=normalize_draft(p)
-        check(structure+' uses existing clearing rule',result['value']['underlyingLimits']=='')
-        check(structure+' has no underlying readiness requirement',not underlying_issues(p) and not validate_announce_ready(result['value']))
-    for scope,patch in [('Property',dict(classOfBusiness='Property')),('Facility',dict(reinsurers=[dict(name='QA (Facility)')])),('PWS',dict(reinsurers=[dict(name='QA',foreignBroker='PWS')])),('Swiss',dict(reinsurers=[dict(name='Swiss Re Asia')]))]:
-        p={**base,**patch,'underlyingLimits':''}
-        check(scope+' unchanged underlying milestone',not underlying_issues(p) and not any(i['field']=='underlyingLimits' for i in validate_announce_ready(p)))
-    check('negative aggregate still rejected',any('Aggregate Limit' in e for e in normalize_draft({**base,'aggregateLimit':-1})['errors']))
-    response=call('post','/api/cases',dict(case={**base,'underlyingLimits':''}));check('API saves incomplete XOL draft',response.status_code==201,response.content[:400])
+    from cases.cgl_xol import defaults, issues as xol_issues, sorted_sublimits
+    base=ready();base.update(ownerPersonnelId=person.pk,aePersonnelId=person.pk,ae=person.name,originalExclusions='As original',expressWarranties='None',conditionsPrecedent='None',subjectivities='None')
+    terms=defaults();terms['underlyingAmount']=500000;terms['retentions']['Deductible']['amount']=10000;base['cglXol']=terms
+    result=normalize_draft(base);check('complete structured XOL terms are ready',not result['errors'] and not validate_announce_ready(result['value']),result)
+    check('XOL has no separate Aggregate requirement',not any(i['field']=='aggregateLimit' for i in validate_announce_ready(result['value'])))
+    for raw in [None,'',0,-1,'unfinished']:
+        p=copy.deepcopy(base);p['cglXol']['underlyingAmount']=raw
+        from cases import draft_input
+        draft=draft_input.normalize(p);check('unfinished Underlying Limits can be saved '+repr(raw),not draft['errors'])
+        check('formal validation blocks invalid Underlying Limits '+repr(raw),any(i['field']=='cglXol.underlyingAmount' for i in validate_announce_ready(draft['value'])))
+    p=copy.deepcopy(base);p['cglXol']['sublimits']=[{'amount':200,'description':'Medical'},{'amount':600000,'description':' medical '}]
+    issues=xol_issues(p);check('each sublimit cannot exceed underlying',any(i['field']=='cglXol.sublimits.1.amount' for i in issues))
+    check('duplicate descriptions ignore case and whitespace',any(i['field']=='cglXol.sublimits.1.description' for i in issues))
+    check('sublimits are displayed highest first',[r['amount'] for r in sorted_sublimits(p)]==[600000,200])
+    p=copy.deepcopy(base);p['cglXol']['retentions']['Deductible']['amount']=500001
+    check('Deductible cannot exceed Underlying Limits',any(i['field']=='cglXol.retentions.Deductible.amount' for i in xol_issues(p)))
+    p=copy.deepcopy(base);p['cglXol']['retentions']['Self-Insured Retention']={'active':True,'amount':1000000,'description':'each and every occurrence'}
+    check('Self-Insured Retention can exceed Underlying Limits',not xol_issues(p),xol_issues(p))
+    invalid=copy.deepcopy(base);invalid['cglXol']['underlyingAmount']=None
+    response=call('post','/api/cases',dict(case=invalid,incompleteDraft=True));check('API saves incomplete XOL draft',response.status_code==201,response.content[:400])
     uid=response.json()['case']['caseUid'];case=Case.objects.get(case_uid=uid)
     response=call('post','/api/case-announce',dict(caseUid=uid,rowVersion=case.row_version,confirmed=True))
     check('Announce blocks missing underlying',response.status_code==400 and 'Underlying Limits' in response.content.decode(),response.content[:400])
-    Case.objects.filter(pk=case.pk).update(status='posted',tw_ref='ZZ-CGL-LIMITS-001',announced_at=timezone.now())
-    response=call('post','/api/document-generation-log',dict(caseUid=uid,kind='cover',format='docx',underlyingLimits='Request override'))
-    check('Cover reads saved underlying and rejects override',response.status_code==409 and response.json().get('error')=='underlying_limits_required',response.content[:400])
-    Case.objects.filter(pk=case.pk).update(status='draft',tw_ref=None,announced_at=None)
-    complete={**base,'aggregateLimit':0,'underlyingLimits':'USD500,000\nOriginal terms & conditions','subLimits':'Medical USD25,000\n附加限額'}
-    response=call('put','/api/cases',dict(caseUid=uid,rowVersion=case.row_version,case=complete));check('API saves all limit fields',response.status_code==200,response.content[:400]);case.refresh_from_db()
-    stored=copy.deepcopy(case.payload)
-    check('legacy aggregate zero fills from Limit and retains Case currency',stored['aggregateLimit']==base['limitOfLiability'] and stored['currency']=='USD')
-    check('underlying multiline round-trip',stored['underlyingLimits']==complete['underlyingLimits'])
-    check('optional sub-limits multiline round-trip',stored['subLimits']==complete['subLimits'])
-    Case.objects.filter(pk=case.pk).update(status='posted',tw_ref='ZZ-CGL-LIMITS-001',announced_at=timezone.now())
-    response=call('post','/api/document-generation-log',dict(caseUid=uid,kind='cover',format='docx'));check('complete XOL Cover authorized',response.status_code==204,response.content[:400])
-    Case.objects.filter(pk=case.pk).update(payload={**stored,'aggregateLimit':None,'subLimits':''})
-    response=call('post','/api/document-generation-log',dict(caseUid=uid,kind='cover',format='docx'));check('blank Aggregate blocks Cover',response.status_code==409 and response.json().get('error')=='aggregate_limit_required',response.content[:400])
-    Case.objects.filter(pk=case.pk).update(payload={**stored,'cglInformation':base['cglInformation'],'reinsuranceStructure':'QS','underlyingLimits':'STALE QS UNDERLYING','aggregateLimit':1000000,'subLimits':''})
-    response=call('post','/api/document-generation-log',dict(caseUid=uid,kind='cover',format='docx'));check('QS has no underlying document requirement',response.status_code==204,response.content[:400])
-    result=normalize_draft({**base,'currency':'TWD','aggregateLimit':1234567.89})
-    check('aggregate always uses Case currency without changing amount',result['value']['currency']=='TWD' and result['value']['aggregateLimit']==1234567.89)
+    response=call('put','/api/cases',dict(caseUid=uid,rowVersion=case.row_version,case=base,incompleteDraft=True));check('API saves complete XOL terms',response.status_code==200,response.content[:400]);case.refresh_from_db()
+    check('structured limits round trip',case.payload['draftInput']['cglXol']==base['cglXol'])
+    from cases import draft_input
+    clean, errors=draft_input.validate(case.payload);check('complete draft passes format validation',not errors,errors)
+    Case.objects.filter(pk=case.pk).update(payload=clean,status='posted',tw_ref='ZZ-CGL-LIMITS-001',announced_at=timezone.now())
+    case.refresh_from_db();response=call('post','/api/document-generation-log',dict(caseUid=uid,kind='cover',format='docx',saveWorkflow=1,rowVersion=case.row_version));check('complete XOL Cover authorized',response.status_code==200,response.content[:400])
+    Case.objects.filter(pk=case.pk).update(payload={**clean,'cglXol':{**clean['cglXol'],'underlyingAmount':None}})
+    response=call('post','/api/document-generation-log',dict(caseUid=uid,kind='cover',format='docx',saveWorkflow=1,rowVersion=case.row_version,underlyingLimits='request override'))
+    check('Cover validates saved structured limits',response.status_code==409 and response.json().get('error')=='cgl_xol_terms_required',response.content[:400])
     raise Rollback()
 except Rollback:pass
 print(f'{len(checks)}/{len(checks)} CGL limits checks passed; database changes rolled back')

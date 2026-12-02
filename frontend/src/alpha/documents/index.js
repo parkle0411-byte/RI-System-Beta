@@ -15,7 +15,7 @@ const SCRIPTS = ['docx-templates.js', 'vm-docx-generator.js']
 function addScript(name) {
   return new Promise((resolve, reject) => {
     const el = document.createElement('script')
-    el.src = `${import.meta.env.BASE_URL}alpha-documents/${name}?v=product-recall-20261113`
+    el.src = `${import.meta.env.BASE_URL}alpha-documents/${name}?v=property-xol-20261129`
     el.async = false
     el.onload = resolve
     el.onerror = () => { el.remove(); reject(new Error('Document generator could not be loaded.')) }

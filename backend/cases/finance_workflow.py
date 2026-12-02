@@ -12,6 +12,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from rest_framework.response import Response
 
+from .calendar_dates import is_calendar_date
 from .cash_ledger import amount, cents, direction, family, objects, transaction_details
 
 
@@ -163,21 +164,20 @@ def signature(payload, detail):
 
 
 def review_batches():
-    """One logical active batch per counterparty across currencies; retain original review events.
-
-    Group on read so existing review records need no migration or destructive rewrite.
-    Writers hold the shared Accounting source lock.
-    2026-11-19：取消可以是整個對象批次、取消者自己的審核，或單筆帳款；單筆取消記在該次審核的
-    cancelled_members，這些帳款不再屬於有效批次（原始審核內容保留不動）。
-    """
+    """Present the active parts of each Mark reviewed submission as one batch."""
     from .models import FinanceReconciliationBatch
+    from .review_submissions import historical_submission_keys
+    from ri_system.sorted_fetch import sorted_rows
+
+    originals = sorted_rows(FinanceReconciliationBatch.objects.all(), 'created_at', 'id')
+    historical_keys = historical_submission_keys(originals)
     groups = {}; history = []
-    from ri_system.sorted_fetch import sorted_rows   # 2026-11-16：先排序編號再讀整筆，很大的審核批次不會讓排序記憶體不足
-    for original in sorted_rows(FinanceReconciliationBatch.objects.all(), 'created_at', 'id'):
+    for original in originals:
         if original.status != 'active':
             history.append(original)
             continue
-        key = ' '.join(original.party_name.split()).casefold()
+        key = (('submission', original.submission_id) if original.submission_id else
+               ('historical', historical_keys.get(str(original.pk), str(original.pk))))
         if key not in groups:
             batch = copy.copy(original)
             batch.members = []
@@ -197,11 +197,10 @@ def review_batches():
     return [*groups.values(), *history]
 
 
-def active_reviews(case_uids=None):
-    from .models import Case, FinanceReconciliationBatch
-    # One query per list/write, independent of account count. No inferred legacy approval.
+def active_reviews(case_uids=None, *, batches=None):
+    # Readers can reuse the batches they already loaded for the Accounting list.
     result = {}
-    for batch in review_batches():
+    for batch in review_batches() if batches is None else batches:
         if batch.status != 'active':
             continue
         for member in batch.members:
@@ -270,13 +269,12 @@ def save_all(view, request, cases, payloads, action, metadata):
 
 def reconcile(view, request, body):
     from .models import Case, FinanceReconciliationBatch
-    from .accounting_views import _real_date
     from ri_system.authz import actor_from
     finance, allowed = review_rights(request.ri_principal)
     if not allowed:
         return fail('permission_denied', 'Finance access is required.', 403)
     reference = str(body.get('reference') or '').strip(); note = str(body.get('note') or '').strip()
-    if not _real_date(body.get('date')) or len(reference) > 200 or len(note) > 1000:
+    if not is_calendar_date(body.get('date')) or len(reference) > 200 or len(note) > 1000:
         return fail('review_details_required', 'Enter a valid review date; reference and explanation are optional (maximum 200 and 1000 characters).', 400)
     members = body.get('members')
     try:
@@ -307,7 +305,9 @@ def reconcile(view, request, body):
         scope = group[1]; party_name = d['partyName']
         stored.setdefault(group[0], []).append({'caseUid': uid, 'txNo': no, 'signature': signature(p, d)})
     actor = actor_from(request.ri_principal)
-    events = [FinanceReconciliationBatch.objects.create(id=uuid.uuid4(), review_date=body['date'], reference=reference,
+    submission_id = uuid.uuid4()
+    events = [FinanceReconciliationBatch.objects.create(id=uuid.uuid4(), submission_id=submission_id,
+        review_date=body['date'], reference=reference,
         note=note, currency=currency, party_name=party_name, members=items,
         created_by=str(actor['id']), created_by_name=actor['name']) for currency, items in stored.items()]
     payloads = {uid: copy.deepcopy(c.payload) for uid, c in cases.items()}
@@ -330,21 +330,22 @@ def cancel_review(view, request, body):
     note = str(body.get('reason') or '').strip()
     if not note or len(note) > 1000:
         return fail('reason_required', 'Enter the reason for cancelling this entire review batch.', 400)
-    # 2026-11-19 業主決定：scope='batch'（取消整批；未指定時與原本相同）或 'account'（只取消這一筆）。
-    #   Finance：整批＝整個對象批次；單筆可取消任何人審的帳款。
-    #   Reinsurance Staff：整批＝本人在這個對象審過的全部帳款；單筆只限本人審的。其他人審的不動。
+    # The complete batch is the original Mark reviewed submission across currencies.
     scope = body.get('scope') or 'batch'
     if scope not in ('batch', 'account'):
         return fail('invalid_scope', 'Choose to cancel this transaction only or the whole batch.', 400)
     actor = actor_from(request.ri_principal); me = str(actor['id'])
     try:
-        # Lock every event, including events created by later reviews for this group.
-        from ri_system.sorted_fetch import sorted_rows   # 2026-11-16：先排序並鎖定編號，再讀整筆
-        events = sorted_rows(FinanceReconciliationBatch.objects.select_for_update().filter(status='active'), 'created_at', 'id')
-        original = next(b for b in events if str(b.pk) == str(body.get('reviewBatchId')))
-        party = ' '.join(original.party_name.split()).casefold()
-        events = [b for b in events if ' '.join(b.party_name.split()).casefold() == party]
-        batch = next(b for b in review_batches() if b.status == 'active' and str(b.pk) == str(events[0].pk))
+        from ri_system.sorted_fetch import sorted_rows
+        locked_events = {str(event.pk): event for event in sorted_rows(
+            FinanceReconciliationBatch.objects.select_for_update().filter(status='active'), 'created_at', 'id',
+        )}
+        batch_id = str(body.get('reviewBatchId'))
+        batch = next(batch for batch in review_batches() if batch.status == 'active' and (
+            batch_id == str(batch.pk) or any(member['reviewEventId'] == batch_id for member in batch.members)
+        ))
+        event_ids = {member['reviewEventId'] for member in batch.members}
+        events = [locked_events[event_id] for event_id in event_ids]
         supplied = body.get('members')
         keys = {(m['caseUid'], m['txNo']) for m in supplied}
         if scope == 'account':
@@ -361,7 +362,8 @@ def cancel_review(view, request, body):
                 raise ValueError()
         cases = locked_cases(supplied, max_accounts=None)
     except (StopIteration, FinanceReconciliationBatch.DoesNotExist, ValidationError, ValueError, TypeError, KeyError, AttributeError):
-        return fail('whole_review_required', 'Reload and cancel every transaction in the original review batch together.')
+        return fail('whole_review_required', 'Refresh Accounting and select the current review batch.')
+    blocked = []
     for uid, case in cases.items():
         details = transaction_details(case.payload)
         for member in targets:
@@ -369,13 +371,19 @@ def cancel_review(view, request, body):
                 continue
             d = details.get(member['txNo'], {})
             if any(abs(cents(e.get('appliedAmount', 0))) for e in effective_entries(d.get('entries', []))):
-                return fail('review_payment_locked', 'Reverse active receipt/payment and offset registrations before cancelling the whole review batch.')
+                blocked.append(member['txNo'])
+    if blocked:
+        return fail(
+            'review_payment_locked',
+            'These transactions have active receipts, payments or historical offsets. Reverse the registrations before cancelling review.',
+            blockedTransactions=sorted(set(blocked)),
+        )
     stamp = timezone.now()
     def close(event):
         event.status = 'cancelled'; event.cancelled_at = stamp; event.cancelled_by = me
         event.cancelled_by_name = actor['name']; event.cancel_reason = note
     if finance and scope == 'batch':
-        for event in events:   # 原本的做法：整個對象批次一起取消
+        for event in events:
             close(event)
             event.save(update_fields=['status', 'cancelled_at', 'cancelled_by', 'cancelled_by_name', 'cancel_reason'])
     else:
@@ -460,12 +468,12 @@ def register(view, request, body):
 
 def register_cash_group(view, request, body, context=None):
     from .models import Case, FinanceReconciliationBatch
-    from .accounting_views import _can_edit, _real_date, _iso_now
+    from .accounting_views import _can_edit, _iso_now
     from ri_system.authz import actor_from
     if not _can_edit(request.ri_principal):
         return fail('permission_denied', 'Finance access is required.', 403)
     reference = str(body.get('reference') or '').strip(); note = str(body.get('note') or '').strip()
-    if not _real_date(body.get('paymentDate')) or not (reference or note) or len(reference) > 200 or len(note) > 1000:
+    if not is_calendar_date(body.get('paymentDate')) or not (reference or note) or len(reference) > 200 or len(note) > 1000:
         return fail('payment_details_required', 'Enter a valid date and an Accounting Dept. Ref. or note.', 400)
     allocations = body.get('allocations')
     try:
@@ -573,12 +581,12 @@ def dependency_error(before, after):
 
 def reverse_registration(view, request, body):
     from .models import Case, FinanceReconciliationBatch
-    from .accounting_views import _can_edit, _iso_now, _real_date
+    from .accounting_views import _can_edit, _iso_now
     from ri_system.authz import actor_from
     if not _can_edit(request.ri_principal):
         return fail('permission_denied', 'Finance access is required.', 403)
     bid = body.get('batchId'); reason = str(body.get('note') or '').strip()
-    if not isinstance(bid, str) or not bid or not reason or not _real_date(body.get('paymentDate')):
+    if not isinstance(bid, str) or not bid or not reason or not is_calendar_date(body.get('paymentDate')):
         return fail('reversal_details_required', 'Enter the registration, reversal date and correction reason.', 400)
     # Legacy records without a batch are grouped by original id/offset id, never silently dropped.
     matches = [c.pk for c in Case.objects.all().only('pk', 'payload') if any(

@@ -25,7 +25,7 @@ def signature(p):
     from .draft_input import input_for
     from .resolve import resolve_clause_titles
     p = resolve_clause_titles(copy.deepcopy(input_for(p)))
-    keys='classOfBusiness reinsuranceStructure type reinsured originalInsured policyFrom policyTo policyFromTime policyToTime currency interest limitOfLiability aggregateLimit subLimits deductibles selfInsuredRetention reinsuredRetention reinstatementProvisions indemnityPeriod originalExclusions basisOfValuation basisOfValuationOther originalConditions expressWarranties conditionsPrecedent subjectivities occupation construction lossPayee coReinsuranceWarranty notices specialAgreement cglInformation coverages coveragesOther coveragesOtherItems situations sumInsured lossRecord lossRecordYears lossAdvisedDate lossRecordText claimLossSnapshots productRecall clauseDetails manualClauses ae aePersonnelId aeEmail endoEffectiveDate endoTypes endoText'.split()
+    keys='classOfBusiness reinsuranceStructure type reinsured originalInsured policyFrom policyTo policyFromTime policyToTime currency interest limitOfLiability propertyXolExcess propertyXolRules aggregateLimit subLimits deductibles selfInsuredRetention reinsuredRetention reinstatementProvisions indemnityPeriod originalExclusions basisOfValuation basisOfValuationOther originalConditions expressWarranties conditionsPrecedent subjectivities occupation construction lossPayee coReinsuranceWarranty notices specialAgreement cglInformation coverages coveragesOther coveragesOtherItems situations sumInsured equipmentCoverage lossRecord lossRecordYears lossAdvisedDate lossRecordText claimLossSnapshots productRecall clauseDetails manualClauses ae aePersonnelId aeEmail endoEffectiveDate endoTypes endoText'.split()
     data={k:p.get(k) for k in keys}
     from .construction import scope as construction_scope, FIELDS as construction_fields
     if construction_scope(p) and any(k in p for k in construction_fields):
@@ -134,6 +134,8 @@ class PlacingSlipView(NoStoreMixin, APIView):
             with transaction.atomic():
                 case=self.find(request,body.get('caseUid'),lock=True)
                 if case is None:return error('case_not_found','Case was not found.',404)
+                from .reference_leases import enforce_case_lease
+                enforce_case_lease(request,case)
                 if not rules.enabled(case.payload) or not rules.has_ordinary(case.payload):return error('placing_scope','Placing Slip requires a new Property/CGL QS case with an ordinary reinsurer or no reinsurer selected.')
                 if case.status!='draft':return error('placing_draft_only','Placing Slip can be generated or uploaded only in Draft.')
                 prior=PlacingSlipVersion.objects.filter(pk=file_id).first()
@@ -189,6 +191,8 @@ class PlacingSlipView(NoStoreMixin, APIView):
         with transaction.atomic():
             case=self.find(request,request.query_params.get('caseUid'),lock=True)
             if case is None:return error('case_not_found','Case was not found.',404)
+            from .reference_leases import enforce_case_lease
+            enforce_case_lease(request,case)
             if case.status!='draft':return error('placing_delete_locked','Placing Slip versions cannot be deleted after Announce.')
             try:file_id=uuid.UUID(request.query_params.get('fileId',''))
             except ValueError:return error('file_not_found','File was not found.',404)

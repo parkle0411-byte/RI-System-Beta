@@ -12,9 +12,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import JSZip from 'jszip'
 import '../alpha/production-xlsx.js'
 import { apiFetch } from '../api'
+import { can } from '../auth'
 import { formatAmount, formatCurrency, formatDateTime } from '../alpha/format'
 import { shell } from '../alpha/shell'
 
+const emit = defineEmits(['set-monthly-rates'])
 window.JSZip = JSZip
 
 function previousMonth() {
@@ -124,6 +126,7 @@ async function downloadProductionReport(report) {
   }
 }
 
+defineExpose({ refresh: loadProductionPreview })
 onMounted(loadProductionPreview)
 </script>
 
@@ -132,7 +135,7 @@ onMounted(loadProductionPreview)
     <section class="table-card production-report-card" v-skeleton="{ on: productionLoading, kind: 'table', rows: 8, rowH: 48 }">
       <div class="section-heading production-heading">
         <div><span class="pending-badge">Versioned monthly close</span><h2>Production Report</h2><p v-if="productionPreview.scope?.canOperate">Preview current rows, defer exceptions, generate an immutable Excel version, then close the latest unchanged version.</p><p v-else>View monthly Production rows and download existing report versions as Excel.</p></div>
-        <div class="production-month-control"><label for="production-month">Report month</label><el-date-picker id="production-month" v-model="productionMonth" type="month" value-format="YYYY-MM" format="MMM YYYY" placeholder="YYYY-MM"></el-date-picker><el-button class="primary-button" :loading="productionLoading" @click="loadProductionPreview">Preview</el-button></div>
+        <div class="production-month-control"><el-button v-if="can('fx.read') && can('fx.write')" class="secondary-button" @click="emit('set-monthly-rates', productionMonth)">+ Set monthly rates</el-button><label for="production-month">Report month</label><el-date-picker id="production-month" v-model="productionMonth" type="month" value-format="YYYY-MM" format="MMM YYYY" placeholder="YYYY-MM"></el-date-picker><el-button class="primary-button" :loading="productionLoading" @click="loadProductionPreview">Preview</el-button></div>
       </div>
       <el-alert v-if="productionPreview.scope?.historicalMonth" class="case-readiness-alert" type="info" :closable="false" show-icon :title="productionMonth + ' is a historical month (treated as closed)'" :description="'Months before ' + (productionPreview.scope?.productionStartMonth || '') + ' are not generated or closed. The Legacy Data rows listed here are its recognized Production; new-system production is recognized in ' + (productionPreview.scope?.productionStartMonth || '') + '.'" />
       <el-alert v-else-if="productionPreview.scope?.monthClosed" class="case-readiness-alert" type="success" :closable="false" show-icon :title="productionMonth + ' is closed'" description="The report version and source rows are fixed. The monthly FX rate is locked."></el-alert>
@@ -140,6 +143,20 @@ onMounted(loadProductionPreview)
       <div v-if="productionLoading && !productionPreview.sourceSignature" class="sk-space sk-space-alert" data-sk></div>
       <el-alert v-if="productionPreview.dataErrors?.length" type="error" :closable="false" show-icon title="Some cases have invalid financial data" description="Their amounts are pending confirmation. Correct the saved case data before including those cases in a Production report." />
       <el-alert v-if="productionPreview.accountingRows?.length" type="info" :closable="false" :title="productionPreview.accountingRows.length+' zero-income item(s) will be confirmed on close without appearing in Production performance rows.'" />
+      <section class="production-versions">
+        <div class="section-heading">
+          <div><h2>Report versions</h2><p>Each generated version retains its exact included and excluded row snapshots.</p></div>
+          <el-button v-if="productionPreview.scope?.canOperate && !productionPreview.scope?.monthClosed" class="primary-button" :loading="productionSaving === 'generate'" :disabled="!productionPreview.scope?.canGenerate || Boolean(productionSaving)" @click="generateProductionReport">Generate Production Report</el-button>
+        </div>
+        <el-table :data="productionPreview.versions || []" class="case-table" row-key="reportUid" empty-text="No versions generated yet.">
+          <el-table-column label="Version" width="110"><template #default="{ row }"><span class="case-ref">V{{ row.version }}</span></template></el-table-column>
+          <el-table-column label="Status" width="130"><template #default="{ row }"><span class="status-badge" :class="row.status === 'closed' ? 'status-closed' : row.status === 'valid' ? 'status-posted' : 'status-archived'">{{ row.status }}</span></template></el-table-column>
+          <el-table-column label="Generated" min-width="190"><template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template></el-table-column>
+          <el-table-column label="Rows" width="100"><template #default="{ row }">{{ (row.rows || []).length }}</template></el-table-column>
+          <el-table-column label="Closed" min-width="180"><template #default="{ row }">{{ row.closedAt ? formatDateTime(row.closedAt) : '—' }}</template></el-table-column>
+          <el-table-column label="Action" min-width="250"><template #default="{ row }"><el-button text type="primary" @click="downloadProductionReport(row)">Download XLSX</el-button><el-button v-if="productionPreview.scope?.canClose && row.status === 'valid' && row === productionPreview.versions[0]" text type="success" :loading="productionSaving === 'close'" :disabled="!productionPreview.scope?.canCloseLatest || Boolean(productionSaving)" @click="closeProductionReport(row)">Close month</el-button></template></el-table-column>
+        </el-table>
+      </section>
       <div class="document-summary production-summary">
         <article><span>Included rows</span><strong data-sk>{{ productionPreview.summary?.rowCount || 0 }}</strong></article>
         <article><span>Deferred rows</span><strong data-sk>{{ productionPreview.summary?.excludedRowCount || 0 }}</strong></article>
@@ -185,19 +202,10 @@ onMounted(loadProductionPreview)
       </el-table>
     </section>
 
-    <section class="table-card">
-      <div class="section-heading">
-        <div><h2>Report versions</h2><p>Each generated version retains its exact included and excluded row snapshots.</p></div>
-        <el-button v-if="productionPreview.scope?.canOperate && !productionPreview.scope?.monthClosed" class="primary-button" :loading="productionSaving === 'generate'" :disabled="!productionPreview.scope?.canGenerate || Boolean(productionSaving)" @click="generateProductionReport">Generate Production Report</el-button>
-      </div>
-      <el-table :data="productionPreview.versions || []" class="case-table" row-key="reportUid" empty-text="No versions generated yet.">
-        <el-table-column label="Version" width="110"><template #default="{ row }"><span class="case-ref">V{{ row.version }}</span></template></el-table-column>
-        <el-table-column label="Status" width="130"><template #default="{ row }"><span class="status-badge" :class="row.status === 'closed' ? 'status-closed' : row.status === 'valid' ? 'status-posted' : 'status-archived'">{{ row.status }}</span></template></el-table-column>
-        <el-table-column label="Generated" min-width="190"><template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template></el-table-column>
-        <el-table-column label="Rows" width="100"><template #default="{ row }">{{ (row.rows || []).length }}</template></el-table-column>
-        <el-table-column label="Closed" min-width="180"><template #default="{ row }">{{ row.closedAt ? formatDateTime(row.closedAt) : '—' }}</template></el-table-column>
-        <el-table-column label="Action" min-width="250"><template #default="{ row }"><el-button text type="primary" @click="downloadProductionReport(row)">Download XLSX</el-button><el-button v-if="productionPreview.scope?.canClose && row.status === 'valid' && row === productionPreview.versions[0]" text type="success" :loading="productionSaving === 'close'" :disabled="!productionPreview.scope?.canCloseLatest || Boolean(productionSaving)" @click="closeProductionReport(row)">Close month</el-button></template></el-table-column>
-      </el-table>
-    </section>
+
   </div>
 </template>
+
+<style scoped>
+.production-versions { margin: 20px 0; }
+</style>

@@ -18,7 +18,7 @@ def ready():
         typePrefix='Commercial General Liability',currency='USD',newOrRenew='New',ae='Type QA AE',
         reinsured='QA Cedant',originalInsured='QA Insured',policyFrom='2026-01-01',policyTo='2027-01-01',
         interest='LEGACY INTEREST & 自訂\nUnchanged',situations=[dict(address='QA Road',postcode='100')],
-        limitOfLiability=1234567.89,deductibles='As original',originalConditions='As original',reinsuredRetention='Advice waived',
+        limitOfLiability=1234567.89,deductibles='As original',originalExclusions='As original',originalConditions='As original',reinsuredRetention='Advice waived',
         coverages=['Medical Payment'],selfInsuredRetention='',lossRecordYears=5,lossAdvisedDate='2026-01-01',
         originalPremium=1000,paymentTermsDays=90,reinsurers=[dict(name='QA General Re',sharePct=100,premium=1000,riCommPct=5,taxPct=0,paymentTermsDays=90)],
         cglInformation=dict(policyForm='Occurrence Form',territorialLimits='USA/Canada Only',insuredBusiness='Business',insuredBusinessSelections=['Other'],insuredBusinessOther='Business',insuredProducts='Products',
@@ -42,7 +42,7 @@ try:
     base=ready();base.update(ownerPersonnelId=person.pk,aePersonnelId=person.pk,ae=person.name)
     for structure,suffix in [('QS','Facultative Reinsurance'),('FACULTATIVE','Facultative Reinsurance'),('XOL','Excess of Loss Facultative Reinsurance')]:
         for prefix in TYPE_PREFIXES:
-            expected=prefix+' '+suffix+' as original'
+            expected=('Excess of Loss '+prefix+' Facultative Reinsurance as original') if structure == 'XOL' else prefix+' '+suffix+' as original'
             for explicit in [True,False]:
                 p={**base,'reinsuranceStructure':structure,'type':prefix+' '+suffix}
                 if explicit:p['typePrefix']=prefix
@@ -62,9 +62,10 @@ try:
         check('CGL limit label '+str(value),any('Limit of Indemnity' in s for s in result['errors']) or any(i['label']=='Limit of Indemnity' for i in issues))
     p={**base,'classOfBusiness':'Property','typePrefix':'Fire / Lightning','limitOfLiability':-1}
     result=normalize_draft(p);check('Property limit save label remains',any('Limit of Liability' in s for s in result['errors']))
-    for scope,patch in [('Property',dict(classOfBusiness='Property')),('Facility',dict(reinsurers=[dict(name='QA (Facility)')])),('PWS',dict(reinsuranceStructure='XOL',reinsurers=[dict(name='QA',foreignBroker='PWS')])),('Swiss',dict(reinsurers=[dict(name='Swiss Re Asia')]))]:
+    for scope,patch in [('Property',dict(classOfBusiness='Property')),('Facility',dict(reinsurers=[dict(name='QA (Facility)')])),('Swiss',dict(reinsurers=[dict(name='Swiss Re Asia')]))]:
         p={**base,**patch,'typePrefix':'Custom liability'};result=normalize_draft(p)
         check(scope+' free Type unchanged',not result['errors'] and 'as original' not in result['value']['type'],result['errors'])
+    check('PWS XOL enforces the CGL type choices',bool(normalize_draft({**base,'reinsuranceStructure':'XOL','reinsurers':[dict(name='QA',foreignBroker='PWS')],'typePrefix':'Custom liability'})['errors']))
     blank={**base,'typePrefix':'','type':''}
     response=call('post','/api/cases',{'case':blank});check('API saves no selected Type draft',response.status_code==201,response.content[:400])
     uid=response.json()['case']['caseUid'];case=Case.objects.get(case_uid=uid)

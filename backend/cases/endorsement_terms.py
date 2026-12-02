@@ -13,9 +13,15 @@ def apply_endorsement_terms(payload, root, *, announced_at=None):
     from .calc.swiss_facility import applies as swiss_applies
     payload["cedantTermsBasis"] = "case"
     from .oversea import enabled as oversea_enabled
-    if not oversea_enabled(payload):
-        payload["installmentEnabled"] = False
-        payload["performanceInstallments"] = []
+    if payload.get('installmentEnabled') and announced_at:
+        from production.models import ProductionReport
+        closed=set(ProductionReport.objects.filter(status='closed').values_list('year_month',flat=True))
+        announce_month=announced_at.strftime('%Y-%m')
+        for row in payload.get('performanceInstallments') or []:
+            month=max(str(row.get('performanceMonth') or ''),str(row.get('paymentBaseDate') or '')[:7],announce_month)
+            while month in closed:
+                year,m=map(int,month.split('-')); year += m//12; m=m%12+1; month=f'{year:04d}-{m:02d}'
+            row['performanceMonth']=month
     payload["endorsementAnnouncedAt"] = announced_at.isoformat() if announced_at else ""
 
 
@@ -39,6 +45,8 @@ def consolidate_existing_endorsement(case_uid, performance_month, *, expected_ve
         original = copy.deepcopy(case.payload)
         payload = copy.deepcopy(original)
         apply_endorsement_terms(payload, root, announced_at=case.announced_at)
+        payload['installmentEnabled'] = False
+        payload['performanceInstallments'] = []
         payload["endorsementPerformanceMonth"] = performance_month
         if payload == original:
             return {"changedCaseCount": 0, "caseUid": str(case.case_uid), "rowVersion": case.row_version}

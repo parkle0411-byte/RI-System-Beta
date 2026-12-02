@@ -201,6 +201,7 @@ except Rollback:
 
 # ---------------- 比對規則 ----------------
 def changes(a, b, reason="case_updated"): return compare(reason, a, b)[0]
+check('CGL XOL terms receive readable history labels', any('Underlying Limits Amount' in r['field'] for r in changes({'cglXol': {'underlyingAmount': 100}}, {'cglXol': {'underlyingAmount': 200}})))
 check("empty values and missing keys are the same", changes({"a": "", "b": None, "c": [], "d": {}, "e": False}, {"f": "", "g": [{}] and []}) == [])
 check("a number stored as text equals the number", changes({"originalPremium": "1000"}, {"originalPremium": 1000.0}) == [])
 check("zero is a value, not empty", changes({}, {"taxPct": 0}) == [{"field": "Tax (%)", "before": None, "after": "0", "kind": "changed"}])

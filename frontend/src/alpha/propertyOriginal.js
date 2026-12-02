@@ -2,10 +2,14 @@ import { allSumInsuredFacility } from './sumInsured.js'
 // Confirmed Property / QS / PD Original rules, 2026-10-22.
 import { financialIssues, pendingTotals } from './dataIntegrity.js'
 const objectRows=value=>(Array.isArray(value)?value:[]).filter(row=>row!==null && typeof row==='object' && !Array.isArray(row))
-export const propertyScope = p => p?.reinsuranceStructure === 'QS' && !p?.parentTwRef && (p?.classCode === 'PD' || p?.classOfBusiness === 'Property')
+export const propertyScope = p => (p?.reinsuranceStructure === 'QS' || p?.reinsuranceStructure === 'XOL' && p?.propertyXolRules === 'property-xol-v1') && !p?.parentTwRef && (p?.classCode === 'PD' || ['Property', 'Electronic Equipment'].includes(p?.classOfBusiness))
 const accountingFacilities=new Set(["Lloyd's Underwriter Syndicate No. 0609 AUW (Facility)", "Allianz Global Corporate & Specialty SE, Hong Kong Branch (Facility)", "Great American Insurance Company, Singapore Branch (Facility)", "QBE Hongkong & Shanghai Insurance Limited (Facility)", "Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility)"].map(n=>n.toLowerCase()))
 const accountingName=n=>String(n||'').trim().replace(/\s+/g,' ').toLowerCase()
-export const fixedCedant=p=>objectRows(p?.reinsurers).some(r=>accountingFacilities.has(accountingName(r.name)))
+export const fixedCedant=p=>{
+  const named=objectRows(p?.reinsurers).filter(r=>String(r.name||'').trim())
+  if (String(p?.classOfBusiness||'').trim().toLowerCase()==='commercial general liability' && String(p?.reinsuranceStructure||'').trim().toUpperCase()==='XOL') return named.length>0 && named.every(r=>accountingName(r.name)==='swiss re asia pte. ltd., hong kong branch (facility)')
+  return named.some(r=>accountingFacilities.has(accountingName(r.name)))
+}
 export const legacyMath=p=>Boolean(p?.accountingLegacyMath || p?.premiumRounding==='legacy-cents' || p?.propertyOriginalRules==='historical')
 // 2026-11-13: same normalization as backend accounting_policy.normalized; one shared Facility check.
 export const isAccountingFacility=name=>accountingFacilities.has(accountingName(name))
@@ -53,6 +57,7 @@ export function propertyAllocate(total,weights,p) {
   return values.map(v=>Number(v)/Number(scale))
 }
 export function propertyPeriodAllocate(total,weights,p) {
+  if (p?.parentTwRef && Number(total)<0) return propertyPeriodAllocate(-Number(total),weights,p).map(v=>-v)
   if(!weights.length)return []
   let ww=weights.map(w=>n(w)>0?decimal(w):decimal(0)),sum=ww.reduce(plus,decimal(0))
   if(!sum[0]){ww=ww.map(()=>decimal(1));sum=decimal(ww.length)}

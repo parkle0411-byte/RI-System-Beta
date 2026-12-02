@@ -14,6 +14,7 @@ export function overseaIssues(p, ready = false) {
   if (!overseaEnabled(p)) return []
   const result = [], add = (field,label) => result.push({field,label})
   if (p.classOfBusiness && !overseaClasses.includes(p.classOfBusiness) || ready && !p.classOfBusiness) add('classOfBusiness','Oversea Business supports Fine Art and Terrorism only.')
+  if (!['New','Renew'].includes(p.newOrRenew ?? 'New')) add('newOrRenew','Select New or Renew.')
   const moneyFields = [['originalPremium',p.originalPremium],['premiumAdjustment',p.premiumAdjustment],...(p.reinsurers || []).map((r,i)=>[`reinsurers.${i}.brokerageAmount`,r.brokerageAmount])]
   for (const [field,value] of moneyFields) if (value != null && String(value).trim() !== '' && Number.isFinite(Number(value))) {
     const scale = p.currency === 'TWD' ? 1 : 100
@@ -25,16 +26,23 @@ export function overseaIssues(p, ready = false) {
   if (p.installmentEnabled) {
     if (periods.length<2) add('performanceInstallments','Use at least two installments.')
     for (const [i,row] of periods.entries()) {
-      if (!(Number(row.ratio)>0 && Number(row.ratio)<=100)) add(`performanceInstallments.${i}.ratio`,'Enter an installment ratio greater than 0 and at most 100%.')
+      if (typeof row.ratio === 'boolean' || !(Number(row.ratio)>0 && Number(row.ratio)<=100)) add(`performanceInstallments.${i}.ratio`,'Enter an installment ratio greater than 0 and at most 100%.')
+      else if (Math.abs(Number(row.ratio)*1e8-Math.round(Number(row.ratio)*1e8))>1e-5) add(`performanceInstallments.${i}.ratio`,'Installment ratios may have at most 8 decimal places.')
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(row.performanceMonth ?? (row.paymentBaseDate || '').slice(0,7)))) add(`performanceInstallments.${i}.performanceMonth`,'Each installment requires a Performance Month.')
       const date=String(row.paymentBaseDate || ''), parsed=new Date(date+'T00:00:00Z')
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0,10)!==date) add(`performanceInstallments.${i}.paymentBaseDate`,'Each installment requires an actual Receipt / Payment Date.')
     }
-    if (Math.abs(periods.reduce((sum,r)=>sum+Number(r.ratio || 0),0)-100)>0.000001) add('performanceInstallments','Installment ratios must total 100%.')
+    if (periods.reduce((sum,r)=>sum+Math.round(Number(r.ratio || 0)*1e8),0)!==10000000000) add('performanceInstallments','Installment ratios must total 100%.')
   }
   if (!p.installmentEnabled && !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(p.performanceMonth ?? (p.receiptPaymentDate || '').slice(0,7)))) add('performanceMonth','Performance Month is required.')
   if (p.parentTwRef) for (const [key,label] of [['endoEffectiveDate','Endorsement Effective Date'],['endoText','Endorsement Description']]) if (!String(p[key] || '').trim()) add(key,label+' is required.')
   if (p.parentTwRef && Object.hasOwn(p,'premiumAdjustment') && (p.premiumAdjustment == null || String(p.premiumAdjustment).trim() === '')) add('premiumAdjustment','100% Premium Adjustment is required; enter 0 if unchanged.')
+  if (p.parentTwRef && p.premiumAdjustment != null && String(p.premiumAdjustment).trim() !== '' && Number(p.premiumAdjustment) === 0) {
+    if (p.installmentEnabled) add('premiumAdjustment', 'A premium adjustment is required for an installment endorsement.')
+    ;(p.reinsurers || []).forEach((row, i) => {
+      if (row?.brokerageAmount != null && String(row.brokerageAmount).trim() !== '' && Number.isFinite(Number(row.brokerageAmount)) && Number(row.brokerageAmount) !== 0) add(`reinsurers.${i}.brokerageAmount`, 'Brokerage must be 0 when the endorsement has no premium adjustment.')
+    })
+  }
   for (const [key,label] of [['originalInsured','Insured (EN)'],['originalInsuredCn','Insured (CN)'],['policyFrom','Effective Date'],['policyTo','Expiration Date'],['ae','Account Executive'],['reinsured','Cedant'],['currency','Currency'],['originalPremium','100% Premium'],['receiptPaymentDate','Receipt / Payment Date']]) {
     if (key==='receiptPaymentDate' && p.installmentEnabled) continue
     if (p[key] == null || String(p[key]).trim() === '') add(key,label+' is required.')

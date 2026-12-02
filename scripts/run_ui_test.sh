@@ -80,8 +80,15 @@ print('endorsement draft discarded', Case.objects.filter(parent_case__tw_ref='TW
 run_phase B || STATUS=1
 run_phase K || STATUS=1
 case " ${PHASES:-A PR CG H R B0 B K C D E F G P1 P2 O L X I Y Z} " in *" CG "*)
-  docker exec ri-ut-backend python manage.py shell -c "from masterdata.models import MasterRecord; MasterRecord.objects.get_or_create(entity_type='class', name='Commercial General Liability', defaults={'code':'GL','payload':{},'created_by':'seed','updated_by':'seed'}); print('CGL coverage fixture ready')" || STATUS=1
+  docker exec ri-ut-backend python manage.py shell -c "from masterdata.models import MasterRecord; MasterRecord.objects.get_or_create(entity_type='class', name='Commercial General Liability', defaults={'code':'GL','payload':{},'created_by':'seed','updated_by':'seed'}); MasterRecord.objects.get_or_create(entity_type='class', name='Property', defaults={'code':'PD','payload':{},'created_by':'seed','updated_by':'seed'}); print('CGL coverage fixture ready')" || STATUS=1
   run_phase CG || STATUS=1
+  docker run --rm --network ri-uitest_ut --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD/qa/ui:/ui" -w /ui ri-ui-playwright:1.56.0 python3 cgl_xol.py || STATUS=1
+  docker run --rm --network ri-uitest_ut --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD/qa/ui:/ui" -w /ui ri-ui-playwright:1.56.0 python3 property_xol.py || STATUS=1
+  docker exec ri-ut-backend python manage.py shell -c "from masterdata.models import MasterRecord; MasterRecord.objects.get_or_create(entity_type='class', name='Electronic Equipment', defaults={'code':'EE','payload':{},'created_by':'seed','updated_by':'seed'}); print('Electronic Equipment fixture ready')" || STATUS=1
+  docker run --rm --network ri-uitest_ut --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD/qa/ui:/ui" -w /ui ri-ui-playwright:1.56.0 python3 electronic_equipment.py || STATUS=1
 esac
 run_phase C || STATUS=1
 run_phase E || STATUS=1
@@ -126,6 +133,9 @@ case " ${PHASES:-A H R B0 B K C D E F G P1 P2 O L X I Y Z M U} " in *" O "*)
   docker exec -i ri-ut-backend python manage.py shell < qa/ui/oversea_business_seed.py || STATUS=1
   docker run --rm --network ri-uitest_ut --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PWD/qa/ui:/ui" -w /ui ri-ui-playwright:1.56.0 python3 oversea_business.py || STATUS=1
+  docker exec -i ri-ut-backend python manage.py shell < qa/ui/oversea_renewal_seed.py || STATUS=1
+  docker run --rm --network ri-uitest_ut --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD/qa/ui:/ui" -w /ui ri-ui-playwright:1.56.0 python3 oversea_renewal_ui.py || STATUS=1
 esac
 # L: Legacy Data (Old Register) 新增批單／理賠與 Accounting（2026-11-10 起併入完整執行）。
 case " ${PHASES:-A H R B0 B K C D E F G P1 P2 O L X I Y Z M U} " in *" L "*)
@@ -207,5 +217,16 @@ case " ${PHASES:-A H R B0 B K C D E F G P1 P2 O L X I Y Z M U V} " in *" V "*)
   docker exec -i ri-ut-backend python manage.py shell < qa/ui/facility_review_seed.py 2>&1 | grep -v -i "imported auto" || STATUS=1
   docker run --rm --network ri-uitest_ut --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PWD/qa/ui:/ui" -w /ui ri-ui-playwright:1.56.0 python3 facility_review_ui.py || STATUS=1
+esac
+# RD: shared reference files, latest endorsement and independent browser-tab leases.
+case " ${PHASES:-A H R B0 B K C D E F G P1 P2 O L X I Y Z M U V RD} " in *" RD "*)
+  docker exec -i ri-ut-backend python manage.py shell < qa/ui/reference_documents_seed.py 2>&1 | grep -q 'reference document browser fixtures seeded' || STATUS=1
+  docker run --rm --network ri-uitest_ut --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD/qa/ui:/ui" -w /ui ri-ui-playwright:1.56.0 python3 reference_documents_ui.py || STATUS=1
+esac
+# FD: Facility Draft, Announce, Declaration and reference documents shared to renewal.
+case " ${PHASES:-A H R B0 B K C D E F G P1 P2 O L X I Y Z M U V RD FD} " in *" FD "*)
+  docker run --rm --network ri-uitest_ut --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD/qa/ui:/ui" -w /ui ri-ui-playwright:1.56.0 python3 facility_end_to_end.py || STATUS=1
 esac
 exit $STATUS

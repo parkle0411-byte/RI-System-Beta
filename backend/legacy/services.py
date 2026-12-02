@@ -28,7 +28,12 @@ def representation(t,person=None):
         historical=t.historical,imported=bool(t.batch_id),originalSerial=t.original_serial,operation=t.operation,
         referenceTransaction=str(t.reference_transaction_id or ''),corrects='',performance=rate_for(t),
         createdAt=t.created_at.isoformat(),firstConfirmedAt=t.first_confirmed_at.isoformat() if t.first_confirmed_at else '',
-        permissions=dict(edit=False,confirm=False,correct=False,transfer=False,retract=False,delete=False),readOnly=True)
+        permissions=dict(edit=False,confirm=False,correct=False,transfer=False,retract=False,delete=False,editFields=False),readOnly=True)
+    if person:
+        from .corrections import can_edit_fields,fields_for,current_values
+        result['permissions']['editFields']=can_edit_fields(person,t)
+        if result['permissions']['editFields']:
+            result['editableFields']=fields_for(t);result['editableValues']=current_values(t)
     if t.reference_transaction_id:
         source=t.reference_transaction
         result['referenceSource']=dict(uid=str(source.uid),number=source.number,reference=t.data.get('sourceReference',source.reference))

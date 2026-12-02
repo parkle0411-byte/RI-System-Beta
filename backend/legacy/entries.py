@@ -13,6 +13,8 @@
 - TWD amounts are whole numbers, others at most two decimals; never rounded silently.
 - 2026-11-25: a draft that was never confirmed can be deleted (owner or System Administrator,
   reason required). The row is removed; the Legacy audit keeps its full content.
+- 2026-12-02: confirmed transactions, imported ones included, can be corrected under conditions like Announced
+  cases (legacy/corrections.py).
 """
 import copy
 from datetime import date
@@ -177,6 +179,8 @@ def change(person,body):
         return retract(person,t,body)
     if body.get('action')=='delete':
         return delete(person,t,body)
+    if body.get('action')=='edit_fields':
+        return edit_fields(person,t,body)
     if t.historical or t.status!='draft' or t.owner_id!=person.pk:fail('Only the draft owner can edit or confirm this transaction.',403)
     if type(body.get('version')) is not int or body['version']!=t.version:fail('This transaction changed. Refresh before continuing.',409,'version_conflict')
     action=body.get('action');before=state(t)
@@ -260,6 +264,9 @@ def delete(person,t,body):
     uid=t.pk;t.delete()
     audit(person,uid,'draft_deleted',before,{},reason.strip())
     return None
+
+
+from .corrections import can_edit_fields, edit_fields  # 2026-12-02 corrections of confirmed transactions
 
 
 def can_transfer(person,t):

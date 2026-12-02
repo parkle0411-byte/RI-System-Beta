@@ -8,7 +8,6 @@ expected = {
     'Personnel & Accounts': "rect x='2' y='4' width='20'",
     'Production Report': 'M7 15l4-4 3 3 6-6',
     'Accounting': "rect x='5' y='2' width='14'",
-    'FX Rates': 'M17 2l4 4-4 4',
     'Draft Recycle Bin': 'M9.5 13.5L12 11l2.5 2.5',
     'System Reference Data': 'M4 19.5v-15A2.5',
     'Audit Log': 'M12 2l8 3v6',

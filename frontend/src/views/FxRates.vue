@@ -10,6 +10,8 @@ import { shell } from '../alpha/shell'
 
 const fxLoading = ref(false)
 const fxSaving = ref(false)
+const emit = defineEmits(['saved'])
+let initialLoad
 const fxDialogVisible = ref(false)
 const fxRates = ref([])
 const fxPolicy = ref({})
@@ -87,6 +89,7 @@ async function saveFxRate() {
     fxDialogVisible.value = false
     ElMessage.success('Monthly FX rates saved')
     await loadFxRates()
+    emit('saved')
   } catch (err) {
     shell.error = err instanceof Error ? err.message : String(err)
     reportWriteError(err, () => loadFxRates())
@@ -95,7 +98,15 @@ async function saveFxRate() {
   }
 }
 
-onMounted(loadFxRates)
+async function openForMonth(yearMonth) {
+  if (!can('fx.write')) return
+  if (initialLoad) await initialLoad
+  fxForm.yearMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(yearMonth || '')) ? yearMonth : currentMonth()
+  populateFxMonth(fxForm.yearMonth)
+  fxDialogVisible.value = true
+}
+defineExpose({ openForMonth })
+onMounted(() => { initialLoad = loadFxRates() })
 </script>
 
 <template>
@@ -111,7 +122,7 @@ onMounted(loadFxRates)
       <el-table-column label="Action" width="120"><template #default="{ row }"><el-button v-if="can('fx.write')" text type="primary" :disabled="row.isLocked" @click="openFxDialog(row)">Edit month</el-button></template></el-table-column>
     </el-table>
   </section>
-  <el-dialog v-model="fxDialogVisible" class="master-dialog" width="min(680px, 94vw)" :close-on-click-modal="false">
+  <el-dialog v-model="fxDialogVisible" append-to-body class="master-dialog" width="min(680px, 94vw)" :close-on-click-modal="false">
     <template #header><div class="review-heading"><span class="pending-badge">{{ fxForm.existingMonth ? 'Versioned monthly update' : 'New monthly rates' }}</span><h2>Performance month FX rates</h2><p>All {{ FX_CURRENCIES.length }} Rate to TWD values are required and saved together.</p></div></template>
     <el-form label-position="top" @submit.prevent>
       <el-alert v-if="historicalMonth" data-testid="fx-historical-once" type="warning" :closable="false" show-icon :title="'Months before ' + fxPolicy.historicalBeforeMonth + ' can be entered once'" description="Historical months are treated as closed. Their rates can be saved once while the month has none; the saved rates are then locked." style="margin-bottom:12px" />

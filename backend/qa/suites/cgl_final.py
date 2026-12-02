@@ -18,7 +18,7 @@ def ready():
         typePrefix='Commercial General Liability',currency='USD',newOrRenew='New',ae='Final QA AE',
         reinsured='QA Cedant',originalInsured='QA Insured',policyFrom='2026-01-01',policyTo='2027-01-01',policyFromTime='00:00',policyToTime='12:00',
         interest='Liability under original policy',situations=[dict(address='First QA Road',postcode='001'),dict(address='Second QA Road',postcode='123456')],
-        limitOfLiability=1000000,underlyingLimits='USD500,000',deductibles='As original',originalConditions='As original',reinsuredRetention='Advice waived',
+        limitOfLiability=1000000,underlyingLimits='USD500,000',deductibles='As original',originalExclusions='As original',originalConditions='As original',reinsuredRetention='Advice waived',
         coverages=['Medical Payment'],lossRecordYears=5,lossAdvisedDate='2026-01-01',originalPremium=1234.56,paymentTermsDays=90,
         riCommPct=10,taxPct=1,lossPayee='Legacy loss payee retained',basisOfValuation='Other',basisOfValuationOther='Legacy valuation',indemnityPeriod='Legacy period',
         reinsurers=[dict(name='QA General Re',sharePct=100,premium=1234.56,riCommPct=5,taxPct=0,paymentTermsDays=90)],
@@ -41,6 +41,9 @@ try:
     def call(method,path,body):
         client.get('/api/auth/csrf');return getattr(client,method)(path,data=json.dumps(body),content_type='application/json',HTTP_X_CSRFTOKEN=client.cookies['csrftoken'].value)
     base=ready();base.update(ownerPersonnelId=person.pk,aePersonnelId=person.pk,ae=person.name)
+    from cases.cgl_xol import defaults
+    xol=defaults();xol['underlyingAmount']=500000;xol['retentions']['Deductible']['amount']=10000
+    base.update(cglXol=xol,expressWarranties='None',conditionsPrecedent='None',subjectivities='None')
     for structure in ['QS','XOL']:
         for annual in ['missing',None,True,False]:
             p={**base,'reinsuranceStructure':structure}
@@ -55,7 +58,7 @@ try:
             check('actual times and addresses retained',value['policyFromTime']=='00:00' and value['policyToTime']=='12:00' and value['situations']==base['situations'])
     for annual in [0,1,'false','true',[],{}]:
         result=normalize_draft({**base,'cglAnnual':annual});check('invalid Annual rejected '+repr(annual),'Annual must be a boolean.' in result['errors'])
-    for scope,patch in [('property',dict(classOfBusiness='Property')),('facility',dict(reinsurers=[dict(name='QA (Facility)')])),('pws',dict(reinsuranceStructure='XOL',reinsurers=[dict(name='QA',foreignBroker='PWS')])),('swiss',dict(reinsurers=[dict(name='Swiss Re Asia')]))]:
+    for scope,patch in [('property',dict(classOfBusiness='Property')),('facility',dict(reinsurers=[dict(name='QA (Facility)')])),('swiss',dict(reinsurers=[dict(name='Swiss Re Asia')]))]:
         result=normalize_draft({**base,**patch});check(scope+' has no new Annual default','cglAnnual' not in result['value'])
         result=normalize_draft({**base,**patch,'cglAnnual':False});check(scope+' preserves inactive saved Annual',result['value']['cglAnnual'] is False)
     for clause in PRESETS:

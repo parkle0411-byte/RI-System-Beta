@@ -14,9 +14,8 @@
 仍然不同的只有並行控制的寫法：VM 先鎖案件列再檢查、寫入；Alpha 是事後以「除以零」檢查版本（結果相同）。
 """
 import logging
-import re
 import uuid
-from datetime import date, datetime, timezone as dt_timezone
+from datetime import datetime, timezone as dt_timezone
 
 from django.db import IntegrityError, transaction
 from rest_framework.response import Response
@@ -41,7 +40,6 @@ from .swiss_accounting import swiss_action
 
 log = logging.getLogger(__name__)
 LEDGER_STATUSES = ("posted", "closed")
-_DATE_SHAPE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 
 
 def _error(status, code, message, **extra):
@@ -59,17 +57,6 @@ def _live(qs):
 def _iso_now():
     now = datetime.now(dt_timezone.utc)
     return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
-
-
-def _real_date(value):
-    """YYYY-MM-DD 而且是日曆上真的有的日期（2026-02-30、2026-13-45 都不行）。"""
-    if not isinstance(value, str) or not _DATE_SHAPE.match(value):
-        return False
-    try:
-        date.fromisoformat(value)
-    except ValueError:
-        return False
-    return True
 
 
 def _text(value):
@@ -210,8 +197,8 @@ class AccountingView(NoStoreMixin, APIView):
                 currencies.append(currency)
         currencies.sort(key=js_to_string)
         from .finance_workflow import active_reviews, review_fields, review_batches as grouped_review_batches, facility_account, FACILITY_REVIEW_PERMISSION, review_blocked
-        from .models import FinanceReconciliationBatch
-        reviews = active_reviews()
+        batches = [] if legacy_scope == "history" else grouped_review_batches()
+        reviews = active_reviews(batches=batches)
         payload_by_uid = {c['caseUid']: c['payload'] for c in case_views}
         versions = {c['caseUid']: c['rowVersion'] for c in case_views}
         rows_by_case = {}   # 2026-11-20：同案件的帳款列（含 outstanding），判斷審核前要先收齊的那筆
@@ -236,7 +223,7 @@ class AccountingView(NoStoreMixin, APIView):
             'cancelledAt': b.cancelled_at.isoformat() if b.cancelled_at else '', 'cancelReason': b.cancel_reason,
             'cancelledMembers': getattr(b, 'cancelled', None) if getattr(b, 'cancelled', None) is not None else list(b.cancelled_members or []),
             'members': [{**m, 'rowVersion': versions.get(m['caseUid'])} for m in b.members],
-        } for b in grouped_review_batches()]
+        } for b in batches]
         if legacy_scope == "history":
             return {
                 "ok": True, "transactionRows": transactions, "currencies": currencies,

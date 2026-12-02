@@ -24,6 +24,7 @@ vm.runInContext('(function(){' + fs.readFileSync(path.join(__dirname, '../src/al
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/propertyOriginal.js'), 'utf8').replace(/^import .*$/gm, '').replace(/export /g, ''), context);
 vm.runInContext('(function(){' + fs.readFileSync(path.join(__dirname, '../src/alpha/lib/accounting.js'), 'utf8').replace(/^import .*$/gm, '').replace(/export /g, '') + '\nObject.assign(globalThis,{premiumInputErrors});})()', context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/swissCgl.js'), 'utf8').replace(/export /g, ''), context);
+vm.runInContext('(function(){' + fs.readFileSync(path.join(__dirname, '../src/alpha/cglXol.js'), 'utf8').replace(/export /g, '') + '\nObject.assign(globalThis,{cglXolScope,cglXolIssues,emptyCglXol});})()', context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/cglRetroactive.js'), 'utf8').replace(/export /g, ''), context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/productRecall.js'), 'utf8').replace(/export /g, ''), context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/claimLossSnapshots.js'), 'utf8').replace(/export /g, ''), context);
@@ -38,9 +39,10 @@ const cglRiskSource = fs.readFileSync(path.join(__dirname, '../src/alpha/cglRisk
 const cglRiskNames = [...cglRiskSource.matchAll(/^export (?:const|function) (\w+)/gm)].map(m => m[1]);
 vm.runInContext('(function(){' + cglRiskSource.replace(/export /g, '') + '\nObject.assign(globalThis,{' + cglRiskNames.join(',') + '});})()', context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/sumInsured.js'), 'utf8').replace(/export /g, ''), context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/equipmentCoverage.js'), 'utf8').replace(/^import .*$/gm, '').replace(/export /g, ''), context);
 context.FIXED_TEXT = { interest: "The Reinsured's Insurance Interest in the Real and Personal Property of the Insured including Property whilst in their Care, Custody or Control." };
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/facilityRules.js'), 'utf8').replace(/^import .*$/gm, '').replace(/export /g, ''), context);
-vm.runInContext(extract('  function validSumInsuredAmount(value)', '\n  function validPostcode')
+vm.runInContext(extract('  function collectPayloadAnnounceIssues(', '\n  function validPostcode')
   + extract('  function validPostcode(value', '\n  function validPositiveInteger')
   + extract('  function validLossRecordYears(value, caseData)', '\n  function fieldInvalid'), context);
 const base = {
@@ -84,7 +86,7 @@ assert.deepStrictEqual(Array.from(context.claimLossSnapshotIssues({renewedFromTw
 assert.deepStrictEqual(Array.from(context.claimLossSnapshotIssues({renewedFromTwRef:'X', claimLossSnapshots:[{date:'2026-01-01',cause:'',lossPaid:0,snapshotModified:true}]})), ['Claim loss 1 Cause','Claim loss 1 Loss Amount']);
 console.log('PASS renewal Claim loss snapshot readiness');
 
-const cgl = {aggregateLimit:1000000,originalInsuredCn:'QA CN',reinsuredRetention:'As original',reinsurers:[{...base.reinsurers[0],paymentTermsDays:90}],typePrefix: 'Commercial General Liability', type: 'Commercial General Liability Facultative Reinsurance as original', coverages: ['Premises-Operations Liability'], classOfBusiness: 'Commercial General Liability', occupation: '', construction: '', sumInsured: [],
+const cgl = {aggregateLimit:1000000,originalExclusions:'As original',originalInsuredCn:'QA CN',reinsuredRetention:'As original',reinsurers:[{...base.reinsurers[0],paymentTermsDays:90}],typePrefix: 'Commercial General Liability', type: 'Commercial General Liability Facultative Reinsurance as original', coverages: ['Premises-Operations Liability'], classOfBusiness: 'Commercial General Liability', occupation: '', construction: '', sumInsured: [],
   cglInformation: {policyForm: 'Occurrence Form', territorialLimits: 'USA/Canada Only', insuredBusiness: 'Manufacturing', insuredProducts: 'Products',
     estimatedTurnover: [{region: 'USA/Canada', currency: 'USD', amount: 1000000}], specialAgreementApplies: 'notApplicable'}};
 check('CGL replaces removed Property requirements', cgl, []);
@@ -97,13 +99,13 @@ check('CGL Other requires wording', {...cgl, coverages: ['Other']}, ['Coverages 
 check('CGL accepts Other alone and optional blank SIR', {...cgl, coverages: ['Other'], coveragesOther: 'Extra liability', selfInsuredRetention: ''}, []);
 check('CGL requires permitted Type', {...cgl, typePrefix: 'Property'}, ['Type — select Products Liability or Commercial General Liability']);
 check('CGL uses Limit of Indemnity label', {...cgl, limitOfLiability: null}, ['Limit of Indemnity']);
-check('CGL XOL requires Underlying Limits', {...cgl, reinsuranceStructure: 'XOL'}, ['Underlying Limits']);
-check('CGL XOL rejects blank Aggregate', {...cgl, reinsuranceStructure: 'XOL', underlyingLimits: 'USD500,000', aggregateLimit: null, subLimits: ''}, ['Aggregate Limit must be greater than 0']);
+assert(Array.from(context.collectPayloadAnnounceIssues({...base,...cgl,reinsuranceStructure:'XOL',cglXol:context.emptyCglXol()})).some(x=>x.includes('Underlying Limits must be greater')));
+console.log('PASS CGL XOL requires structured Underlying Limits');
 check('CGL hidden valuation Other does not block readiness', {...cgl, basisOfValuation: 'Other', basisOfValuationOther: '', indemnityPeriod: 'Legacy period', notices: ''}, []);
 check('Property valuation Other still requires wording', {basisOfValuation: 'Other', basisOfValuationOther: ''}, ['Basis of Valuation — Other']);
 const allianz = 'Allianz Global Corporate & Specialty SE, Hong Kong Branch (Facility)';
 check('Allianz Property combination is ready', {constructionSelections:['A2 Class'],classOfBusiness: 'Property', originalInsuredCn:'QA CN', reinsuredRetention:'As original', typePrefix:'Fire', reinsurers: [{...base.reinsurers[0], name: allianz}]}, []);
-check('Allianz outside Property blocks readiness', {classOfBusiness: 'CGL', reinsurers: [{...base.reinsurers[0], name: allianz}]}, ['Reinsurer 1: Allianz Facility is available only for Property.']);
+check('Allianz outside Property or Electronic Equipment blocks readiness', {classOfBusiness: 'CGL', reinsurers: [{...base.reinsurers[0], name: allianz}]}, ['Reinsurer 1: Allianz Facility is available only for Property or Electronic Equipment.']);
 check('ordinary Allianz outside Property is unchanged', {reinsurers: [{...base.reinsurers[0], name: allianz.replace(' (Facility)', '')}]}, []);
 check('CGL USD precision blocks formal readiness', {...cgl, originalPremium: 1000.001}, ['100% Premium must have at most two decimal places for USD.']);
 check('CGL TWD precision blocks formal readiness', {...cgl, currency: 'TWD', originalPremium: 1000.5}, ['100% Premium must be a whole number for TWD; decimals are not allowed.']);
@@ -114,6 +116,19 @@ for (const currency of ['TWD', 'USD']) { assert(!pqcIssues({currency}).includes(
 for (const currency of ['EUR', 'JPY', 'GBP', 'HKD', 'MYR', '']) { assert(pqcIssues({currency}).includes(pqcMsg), 'Property QS refuses ' + (currency || 'blank')); count++; console.log('PASS Property QS refuses ' + (currency || 'blank')); }
 assert(pqcIssues({currency: 'EUR', parentTwRef: 'TW-1'}).includes(pqcMsg), 'Property QS endorsement refuses EUR'); count++; console.log('PASS Property QS endorsement refuses EUR');
 assert(!Array.from(context.collectPayloadAnnounceIssues({...base, currency: 'EUR'})).includes(pqcMsg), 'other classes keep EUR'); count++; console.log('PASS other classes keep EUR');
+const equipmentIssues = equipmentCoverage => Array.from(context.collectPayloadAnnounceIssues({
+  ...base, classOfBusiness: 'Electronic Equipment', equipmentCoverage,
+})).filter(label => label.startsWith('Coverage '));
+assert.deepStrictEqual(equipmentIssues([]), ['Coverage & Sum Insured']);
+assert.deepStrictEqual(equipmentIssues([
+  {name: 'Subject', amount: 100},
+  {name: 'Media', notCovered: true, amount: null},
+  {name: 'Expenses', notCovered: false, amount: 0},
+  {name: 'Interruption', notCovered: false, amount: 10},
+  {name: '', notCovered: false, amount: 0}, // Historical extra row is retained but does not block approval.
+]), ['Coverage 3 amount must be greater than 0']);
+count += 2;
+console.log('PASS Electronic Equipment Announce validates the four active rows and preserves historical extras');
 console.log(`${count}/${count} total readiness checks passed`);
 
 require('./check_draft_autosave.cjs');

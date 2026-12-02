@@ -1,0 +1,7 @@
+const fs = require('fs'), vm = require('vm'), path = require('path'), assert = require('assert'), JSZip = require('jszip')
+const dir = path.join(__dirname, '..', 'public', 'alpha-documents')
+const ctx = {window: {JSZip}, JSZip, console}; ctx.self = ctx.window; vm.createContext(ctx)
+for (const file of ['docx-templates.js', 'vm-docx-generator.js']) vm.runInContext(fs.readFileSync(path.join(dir,file), 'utf8'),ctx)
+const c = {classOfBusiness:'Property',classCode:'PD',reinsuranceStructure:'XOL',propertyXolRules:'property-xol-v1',placingRulesVersion:'placing-qs-20261028-v1',currency:'USD',limitOfLiability:20000000,propertyXolExcess:15000000,reinsurers:[{name:'A Re',sharePct:100}]}
+async function output(excess) {const blob = await ctx.window.RIDocx.generateCover({...c,propertyXolExcess:excess},ctx.window.RI_DOCX_TEMPLATES,'nodebuffer');const zip = await JSZip.loadAsync(blob);return (await zip.file('word/document.xml').async('string')).replace(/<[^>]+>/g,'').replace(/&amp;/g,'&')}
+;(async () => {const upper = await output(15000000);assert(upper.includes('USD 20,000,000.00 any one occurrence in excess of Underlying Limits'));assert(upper.includes('USD 15,000,000.00 in excess of Original Policy Deductible'));const base = await output(0);assert(base.includes('USD 20,000,000.00 any one occurrence in excess of Original Policy Deductible'));assert(!base.includes('UNDERLYING LIMITS'));console.log('Property XOL Cover Note wording passed')})().catch(e=>{console.error(e);process.exit(1)})

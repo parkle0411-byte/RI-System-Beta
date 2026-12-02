@@ -35,23 +35,25 @@
     return allFacility(c) && text(c && c.classOfBusiness).toLowerCase() === 'property' && text(c && c.reinsuranceStructure).toUpperCase() === 'QS';
   }
   // Document-only QS Property presentation. Never reorder or write Case rows.
-  function newQs(c) { return c && c.placingRulesVersion === 'placing-qs-20261028-v1' && c.reinsuranceStructure === 'QS'; }
+  function newQs(c) { return c && c.placingRulesVersion === 'placing-qs-20261028-v1' && (c.reinsuranceStructure === 'QS' || isPropertyXol(c)); }
   function newCgl(c) { return newQs(c) && c.classOfBusiness === 'Commercial General Liability'; }
   function isProductRecall(c) { return text(c && c.classOfBusiness).toLowerCase() === 'product recall' && qsStructure(c); }
+  function isCglXol(c) { return text(c?.classOfBusiness).toLowerCase() === 'commercial general liability' && text(c?.reinsuranceStructure).toUpperCase() === 'XOL'; }
+  function isPropertyXol(c) { return c?.propertyXolRules === 'property-xol-v1' && text(c?.classOfBusiness).toLowerCase() === 'property' && text(c?.reinsuranceStructure).toUpperCase() === 'XOL'; }
   function orderedRecallRows(rows, group) {
     const prefix = group === 'events' ? 'event' : 'loss';
     const rank = row => { const i = [1, 2, 3, 4].findIndex(n => row?.id === `${prefix}-${n}`); return i < 0 ? 4 : i; };
     return [...(rows || [])].sort((a, b) => rank(a) - rank(b));
   }
-  function propertyExtras(c) { return newQs(c) && c.classOfBusiness === 'Property' && (!(c.reinsurers || []).some(r => r.name) || (c.reinsurers || []).some(r => r.name && !/\(Facility\)\s*$/i.test(r.name))); }
+  function propertyExtras(c) { return newQs(c) && ['Property', 'Electronic Equipment'].includes(c.classOfBusiness) && (!(c.reinsurers || []).some(r => r.name) || (c.reinsurers || []).some(r => r.name && !/\(Facility\)\s*$/i.test(r.name))); }
   function qsProperty(c) {
-    return text(c && c.reinsuranceStructure).toUpperCase() === 'QS'
+    return (text(c && c.reinsuranceStructure).toUpperCase() === 'QS' || isPropertyXol(c))
       && !text(c && c.parentTwRef)
-      && (text(c && c.classCode) === 'PD' || text(c && c.classOfBusiness) === 'Property');
+      && (text(c && c.classCode) === 'PD' || ['Property', 'Electronic Equipment'].includes(text(c && c.classOfBusiness)));
   }
 
   function qsStructure(c) {
-    return text(c && c.reinsuranceStructure).toUpperCase() === 'QS';
+    return text(c && c.reinsuranceStructure).toUpperCase() === 'QS' || isPropertyXol(c);
   }
 
   function recipientLines(c) {
@@ -76,6 +78,10 @@
   }
 
   function coverPaymentTerms(c) {
+    if (isCglXol(c)) {
+      const title = (text(c.paymentTermsDays) || '0') + ' Day Payment condition - LSW3001 Premium Payment Clause';
+      return c.installmentEnabled === true ? [title, ...(c.performanceInstallments || []).map((r,i)=>`Instalment ${i+1}: ${longDate(r.paymentBaseDate)}`)].join('\n') : title;
+    }
     if (isProductRecall(c)) return (text(c && c.paymentTermsDays) || '0') + ' Day Payment condition - LSW3001 Premium Payment Clause';
     const suffix = ' Day Payment condition - LSW 3001 Premium Payment Clause';
     const valid = value => Number.isInteger(Number(value)) && Number(value) >= 15;
@@ -119,6 +125,7 @@
 
   function securityDocumentRows(c) {
     const rows = Array.isArray(c && c.reinsurers) ? c.reinsurers : [];
+    if (isCglXol(c)) return [...rows].sort((a,b)=>number(b.sharePct)-number(a.sharePct) || text(a.name).localeCompare(text(b.name),'en'));
     return !qsProperty(c) && !isStp(c) ? rows : rows.map((row, index) => ({ row, index }))
       .sort((a, b) => number(b.row.sharePct) - number(a.row.sharePct) || a.index - b.index).map(item => item.row);
   }
@@ -178,6 +185,9 @@
   function money(value, c) {
     if (value === '' || value === null || value === undefined) return '';
     return `${currencyLabel(c)}${formatMoney(value, c)}`;
+  }
+  function xolMoney(value, c) {
+    return currencyLabel(c) + number(value).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
   }
 
   // 2026-10-21：保費取位正負對稱（-50.5 → -51），與會計（premium_money／premiumMoney）一致；legacy-cents 維持原算法
@@ -321,7 +331,7 @@
       const amount = installmentAmounts[index];
       const label = installmentEnabled ? `Instalment ${index + 1}` : '';
       return { label, dueDate, amount };
-    }).filter((row) => row.dueDate);
+    }).filter((row) => row.dueDate && (!endorsementNote(c) || row.amount !== 0));
     return rows;
   }
 
@@ -415,6 +425,11 @@
   }
 
   function sumInsuredRows(c) {
+    if (c?.classOfBusiness === 'Electronic Equipment') {
+      return (Array.isArray(c.equipmentCoverage) ? c.equipmentCoverage : []).map(row => ({
+        label: text(row.name), amount: row.notCovered ? 'Not Covered' : money(row.amount, c), numericAmount: 0,
+      }));
+    }
     const rows = Array.isArray(c && c.sumInsured) ? c.sumInsured : [];
     const named = (Array.isArray(c && c.reinsurers) ? c.reinsurers : []).filter(r => text(r && r.name));
     const facility = named.length > 0 && named.every(r => isFacility(r.name));
@@ -509,19 +524,19 @@
       PERIOD: period(c, true),
       PERIOD_SHORT: period(c, false),
       INTEREST: facilityInterest(c) || text(c && c.interest) || (newCgl(c) ? 'Reinsurance of the Reinsured’s liability under the original policy.' : ''),
-      LIMIT_OF_LIABILITY: money(c && c.limitOfLiability, c) + (isProductRecall(c) ? ' each occurrence and in the aggregate' : newCgl(c) ? ' each occurrence' : ''),
-      AGGREGATE_LIMIT: newQs(c) ? (Number(c.aggregateLimit) ? money(c.aggregateLimit,c) : '') : Array.isArray(c && c.cglInformationRows) && !text(c && c.aggregateLimit) ? '' : money(c && c.aggregateLimit, c),
-      UNDERLYING_LIMITS: qsProperty(c) ? '' : Array.isArray(c && c.cglInformationRows) && text(c && c.reinsuranceStructure).toUpperCase() !== 'XOL' ? '' : text(c && c.underlyingLimits),
-      SUB_LIMITS: isProductRecall(c) ? orderedRecallRows(c.productRecall?.losses, 'losses').filter(row => row.selected).map(row => { const itemCase = { ...c, currency: row.currency || c.currency }; return `${currencyLabel(itemCase)} ${formatMoney(row.amount, itemCase)} in respect of ${text(row.name)}`; }).join('\n') : text(c && c.subLimits),
-      DEDUCTIBLES: isProductRecall(c) ? (text(c.deductibles) ? `${currencyLabel(c)} ${formatMoney(c.deductibles, c)} each and every Insured Event` : '') : text(c && c.deductibles),
+      LIMIT_OF_LIABILITY: isPropertyXol(c) ? `${currencyLabel(c)} ${formatMoney(c.limitOfLiability, c)} any one occurrence in excess of ${Number(c.propertyXolExcess) === 0 ? 'Original Policy Deductible' : 'Underlying Limits'}` : isCglXol(c) ? `${xolMoney(c.limitOfLiability,c)} ${text(c.cglXol?.limitBasis)} and in annual aggregate in excess of Underlying Policy` : money(c && c.limitOfLiability, c) + (isProductRecall(c) ? ' each occurrence and in the aggregate' : newCgl(c) ? ' each occurrence' : ''),
+      AGGREGATE_LIMIT: isCglXol(c) ? '' : newQs(c) ? (Number(c.aggregateLimit) ? money(c.aggregateLimit,c) : '') : Array.isArray(c && c.cglInformationRows) && !text(c && c.aggregateLimit) ? '' : money(c && c.aggregateLimit, c),
+      UNDERLYING_LIMITS: isPropertyXol(c) ? (Number(c.propertyXolExcess) > 0 ? `${currencyLabel(c)} ${formatMoney(c.propertyXolExcess, c)} in excess of Original Policy Deductible` : '') : isCglXol(c) ? `${xolMoney(c.cglXol?.underlyingAmount,c)} ${text(c.cglXol?.underlyingBasis)} and in annual aggregate in excess of Underlying Policy ${text(c.cglXol?.underlyingRetention)}` : qsProperty(c) ? '' : Array.isArray(c && c.cglInformationRows) && text(c && c.reinsuranceStructure).toUpperCase() !== 'XOL' ? '' : text(c && c.underlyingLimits),
+      SUB_LIMITS: isCglXol(c) ? [...(c.cglXol?.sublimits || [])].sort((a,b)=>number(b.amount)-number(a.amount)).map(row=>`${xolMoney(row.amount,c)} ${text(row.description)}`).join('\n') : isProductRecall(c) ? orderedRecallRows(c.productRecall?.losses, 'losses').filter(row => row.selected).map(row => { const itemCase = { ...c, currency: row.currency || c.currency }; return `${currencyLabel(itemCase)} ${formatMoney(row.amount, itemCase)} in respect of ${text(row.name)}`; }).join('\n') : text(c && c.subLimits),
+      DEDUCTIBLES: isCglXol(c) ? 'XOL_RETENTIONS' : isProductRecall(c) ? (text(c.deductibles) ? `${currencyLabel(c)} ${formatMoney(c.deductibles, c)} each and every Insured Event` : '') : text(c && c.deductibles),
       REINSURED_RETENTION: pureFacility(c) ? 'Advice of Reinsured’s retention waived' : text(c && c.reinsuredRetention) || ((qsProperty(c) || newCgl(c)) ? "Advice of Reinsured's retention waived." : ""),
-      REINSTATEMENT_PROVISIONS: pureFacility(c) ? '' : text(c && c.reinstatementProvisions),
+      REINSTATEMENT_PROVISIONS: pureFacility(c) || isCglXol(c) ? '' : text(c && c.reinstatementProvisions),
       INDEMNITY_PERIOD: Array.isArray(c && c.cglInformationRows) ? '' : text(c && c.indemnityPeriod),
       ORIGINAL_EXCLUSIONS: originalExclusions,
       LOCATION: situations.map((item, index) => `${index + 1}. ${situationAddress(item)}`).join('\n'),
       SITUATION: situations.map((item, index) => `${index + 1}. ${situationAddress(item)}`).join('\n'),
       TOTAL_SUM_INSURED: money(sums.reduce((total, row) => total + row.numericAmount, 0), c),
-      POLICY_LIMIT: newQs(c) ? (Number(c.aggregateLimit) ? money(c.aggregateLimit,c) : '') : Array.isArray(c && c.cglInformationRows) && !text(c && c.aggregateLimit) ? '' : money(c && c.aggregateLimit, c),
+      POLICY_LIMIT: isCglXol(c) ? '' : newQs(c) ? (Number(c.aggregateLimit) ? money(c.aggregateLimit,c) : '') : Array.isArray(c && c.cglInformationRows) && !text(c && c.aggregateLimit) ? '' : money(c && c.aggregateLimit, c),
       BASIS_OF_VALUATION: isStp(c) ? text(c && c.basisOfValuation) : Array.isArray(c && c.cglInformationRows) ? '' : basisOfValuation(c),
       ORIGINAL_CONDITIONS: originalConditions,
       REINSURANCE_CONDITIONS: reinsuranceConditions,
@@ -533,12 +548,12 @@
       PREMIUM: money(c && c.originalPremium, c) + (Array.isArray(c && c.cglInformationRows) && c.cglAnnual !== false ? ' (Annual)' : ''),
       ORDER_HEREON: `${percentTrim(fin.order, shareDecimals)} of 100%`,
       ORDER_HEREON_DEBIT: percentTrim(fin.order, shareDecimals),
-      CEDING_COMMISSION: isStp(c) && Number(c?.riCommPct) === 0 ? '' : displayedRate(c, c && c.riCommPct),
-      TAX: displayedRate(c, c && c.taxPct),
+      CEDING_COMMISSION: (isStp(c) || isCglXol(c)) && Number(c?.riCommPct) === 0 ? '' : displayedRate(c, c && c.riCommPct),
+      TAX: isCglXol(c) && Number(c?.taxPct) === 0 ? '' : displayedRate(c, c && c.taxPct),
       PAYMENT_TERMS: coverPaymentTerms(c),
       DEBIT_PAYMENT_TERMS: debitDueDate(c) || '—',
       OCCUPATION: text(c && c.occupation),
-      CONSTRUCTION: text(c && c.construction),
+      CONSTRUCTION: c?.classOfBusiness === 'Electronic Equipment' ? '' : text(c && c.construction),
       SUM_INSURED_LABELS: sums.map(row => row.label).join('\n'),
       SUM_INSURED_AMOUNTS: sums.map(row => row.amount).join('\n'),
       SUM_INSURED_TOTAL: formatMoney(sums.reduce((total, row) => total + row.numericAmount, 0), c),
@@ -589,6 +604,46 @@
         return `<w:pPr>${content}</w:pPr>`;
       });
     });
+  }
+
+  // Word requires run and paragraph properties in schema order. Typography
+  // and pagination helpers above can introduce otherwise valid properties in
+  // the wrong position, so normalize those positions after all edits.
+  function normalizeWordPropertyOrder(xml) {
+    xml = xml.replace(/<w:rPr\b(?![^>]*\/\s*>)([^>]*)>([\s\S]*?)<\/w:rPr>/g, (whole, attrs, inner) => {
+      // Do not rewrite revision markup containing a nested run-properties node.
+      if (/<w:rPr\b/.test(inner)) return whole;
+      const fonts = inner.match(/<w:rFonts\b[^>]*\/>/g) || [];
+      const sizes = inner.match(/<w:sz\b[^>]*\/>/g) || [];
+      const complexSizes = inner.match(/<w:szCs\b[^>]*\/>/g) || [];
+      if (!fonts.length && !sizes.length && !complexSizes.length) return whole;
+      let content = inner.replace(/<w:rFonts\b[^>]*\/>/g, '')
+        .replace(/<w:sz\b[^>]*\/>/g, '').replace(/<w:szCs\b[^>]*\/>/g, '');
+      if (fonts.length) {
+        const style = content.match(/<w:rStyle\b[^>]*\/>/);
+        const at = style ? style.index + style[0].length : 0;
+        content = content.slice(0, at) + fonts.join('') + content.slice(at);
+      }
+      const later = content.search(/<w:(?:highlight|u|effect|bdr|shd|fitText|vertAlign|rtl|cs|em|lang|eastAsianLayout|specVanish|oMath|rPrChange)\b/);
+      const at = later < 0 ? content.length : later;
+      content = content.slice(0, at) + sizes.join('') + complexSizes.join('') + content.slice(at);
+      return `<w:rPr${attrs}>${content}</w:rPr>`;
+    });
+    return xml.replace(/<w:pPr\b(?![^>]*\/\s*>)([^>]*)>([\s\S]*?)<\/w:pPr>/g, (whole, attrs, inner) => {
+      if (/<w:pPr\b/.test(inner)) return whole;
+      const breaks = inner.match(/<w:pageBreakBefore\b[^>]*\/>/g) || [];
+      if (!breaks.length) return whole;
+      const content = inner.replace(/<w:pageBreakBefore\b[^>]*\/>/g, '');
+      const prefix = content.match(/^(?:\s*<w:(?:pStyle|keepNext|keepLines)\b[^>]*\/>)*\s*/);
+      const at = prefix ? prefix[0].length : 0;
+      return `<w:pPr${attrs}>${content.slice(0, at)}${breaks.join('')}${content.slice(at)}</w:pPr>`;
+    });
+  }
+
+  // PAGE and NUMPAGES are recalculated by Word without prompting to update
+  // every field. Preserve the fields themselves and their cached values.
+  function withoutAutomaticFieldUpdate(xml) {
+    return xml.replace(/<w:updateFields\b[^>]*(?:\/>|>[\s\S]*?<\/w:updateFields\s*>)/g, '');
   }
 
   function normalizeRunTypography(xml) {
@@ -852,13 +907,43 @@
     return null;
   }
 
+  // A full percentage can exceed the template's default cell padding.
+  // Keep the share on one line while leaving amounts and calculations unchanged.
+  function keepDebitOrderPercentageTogether(xml) {
+    for (const token of ['{{ORDER_HEREON_DEBIT}}', '{{CEDING_COMMISSION}}', '{{TAX}}']) {
+      const found = findFrameForToken(xml, scanTableFrames(xml), token);
+      if (!found) continue;
+      const row = found.frame.rows[found.rowIndex];
+      let nextIsCurrency = false;
+      const updated = xml.slice(row.start, row.end).replace(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/g, cell => {
+        if (cell.includes(token)) {
+          nextIsCurrency = true;
+          return cell.replace(/<w:tcPr\b[^>]*>[\s\S]*?<\/w:tcPr>/, props => {
+            const cleaned = props.replace(/<w:noWrap\b[^>]*\/>/g, '').replace(/<w:tcMar\b[^>]*>[\s\S]*?<\/w:tcMar>/g, '')
+              .replace(/<w:gridSpan w:val="2"\/>/, '<w:gridSpan w:val="3"/>')
+              .replace(/<w:tcW w:w="491" w:type="pct"\/>/, '<w:tcW w:w="650" w:type="pct"/>');
+            return cleaned.replace('</w:tcPr>', '<w:noWrap/><w:tcMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar></w:tcPr>');
+          });
+        }
+        if (nextIsCurrency) {
+          nextIsCurrency = false;
+          return cell.replace(/<w:gridSpan w:val="2"\/>/, '<w:gridSpan w:val="1"/>')
+            .replace(/<w:tcW w:w="905" w:type="pct"\/>/, '<w:tcW w:w="746" w:type="pct"/>');
+        }
+        return cell;
+      });
+      xml = xml.slice(0, row.start) + updated + xml.slice(row.end);
+    }
+    return xml;
+  }
+
   // Use a separate table so Word can repeat the heading across pages.
   // Split only the template payment row; dates and amounts share the same
   // calculation as the legacy DEBIT_PAYMENT_TERMS value.
   function renderDebitInstalments(xml, c) {
     if (!c || c.installmentEnabled !== true) return xml;
     const rows = debitPaymentRows(c);
-    if (rows.length < 2) return xml;
+    if (!rows.length) return xml;
     const found = findFrameForToken(xml, scanTableFrames(xml), '{{DEBIT_PAYMENT_TERMS}}');
     if (!found) return xml;
     const frame = found.frame;
@@ -1151,7 +1236,7 @@
     const pattern = new RegExp(`\\b(${[...new Set(codes)].join('|')})[ \t\u00a0\u202f]+(?=[+-]?\\d)`, 'g');
     const retroactive = (c?.cglInformationRows || []).find(row => row.label === 'Retroactive Date');
     const preserved = new Set(String(retroactive?.value || '').split('\n').map(value => xmlEscape(value).replace(/\{/g, '&#123;').replace(/\}/g, '&#125;')));
-    return xml.replace(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g, (node, content) => preserved.has(content) || isProductRecall(c) && /^[A-Z]{3} [+-]?\d.* in respect of /.test(content) ? node : node.replace(pattern, '$1'));
+    return xml.replace(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g, (node, content) => preserved.has(content) || isPropertyXol(c) && /^[A-Z]{3} [+-]?\d.* in excess of (?:Underlying Limits|Original Policy Deductible)$/.test(content) || isProductRecall(c) && /^[A-Z]{3} [+-]?\d.* in respect of /.test(content) ? node : node.replace(pattern, '$1'));
   }
 
   function expandDocumentRepeatingRows(xml, c) {
@@ -1202,8 +1287,8 @@
       numId: BULLET_LIST_NUM_ID,
     });
 
-    if (qsStructure(c)) {
-      xml = expandListParagraph(xml, '{{ORIGINAL_CONDITIONS}}', isProductRecall(c) ? text(c.originalConditions).split(/\r?\n/).filter(Boolean) : originalClauseLines(c && c.originalConditions), {
+    if (qsStructure(c) || isCglXol(c)) {
+      xml = expandListParagraph(xml, '{{ORIGINAL_CONDITIONS}}', isProductRecall(c) ? text(c.originalConditions).split(/\r?\n/).filter(Boolean) : originalClauseLines(c && c.originalConditions).map(line=>isCglXol(c)?line.replace(/^\s*(?:\d+[.)]|[-•])\s*/, ''):line), {
         numId: DECIMAL_LIST_NUM_ID,
         tail: isProductRecall(c) ? 'All other terms and conditions are as per the original policy wordings.' : ORIGINAL_CONDITIONS_TAIL,
       });
@@ -1214,8 +1299,8 @@
     });
     }
 
-    if (qsStructure(c)) {
-      xml = expandListParagraph(xml, '{{ORIGINAL_EXCLUSIONS}}', isProductRecall(c) ? text(c.originalExclusions).split(/\r?\n/).filter(Boolean) : originalClauseLines(c && c.originalExclusions), {
+    if (qsStructure(c) || isCglXol(c)) {
+      xml = expandListParagraph(xml, '{{ORIGINAL_EXCLUSIONS}}', isProductRecall(c) ? text(c.originalExclusions).split(/\r?\n/).filter(Boolean) : originalClauseLines(c && c.originalExclusions).map(line=>isCglXol(c)?line.replace(/^\s*(?:\d+[.)]|[-•])\s*/, ''):line), {
         numId: DECIMAL_LIST_NUM_ID,
         tail: isProductRecall(c) ? 'All other terms and conditions are as per the original policy wordings.' : ORIGINAL_CONDITIONS_TAIL,
       });
@@ -1224,6 +1309,9 @@
     xml = expandListParagraph(xml, '{{ORIGINAL_EXCLUSIONS}}', originalExclusionsText.split('\n').filter(Boolean), {
       numId: text(c && c.originalExclusions) ? DECIMAL_LIST_NUM_ID : null,
     });
+    }
+    if (isCglXol(c) && text(c.subjectivities) && text(c.subjectivities) !== 'None - other than as may exist in this document or in the wording that forms part of this contract.') {
+      xml = expandListParagraph(xml, '{{SUBJECTIVITIES}}', text(c.subjectivities).split(/\r?\n/).map(s=>s.replace(/^\s*[-•]\s*/, '').trim()).filter(Boolean), {numId:BULLET_LIST_NUM_ID});
     }
 
     return xml;
@@ -1472,6 +1560,20 @@
   // Render escaped text before normal placeholders, protecting literal braces.
   function applyCglRiskDetails(xml, c) {
     if (!Array.isArray(c && c.cglInformationRows)) return xml;
+    if (isCglXol(c)) {
+      xml = xml.replace('>SUB-LIMITS<', '>UNDERLYING POLICY SUB-LIMITS<');
+      const found = findFrameForToken(xml, scanTableFrames(xml), '{{DEDUCTIBLES}}');
+      if (found) {
+        const row = found.frame.rows[found.rowIndex], template = xml.slice(row.start, row.end);
+        const retentions = ['Deductible','Self-Insured Retention'].map(kind => ({kind, row:c.cglXol?.retentions?.[kind]})).filter(item=>item.row?.active);
+        const replacement = retentions.map(({kind,row})=>template.replace('>DEDUCTIBLES<', '>UNDERLYING POLICY ' + kind.toUpperCase() + '<').split('{{DEDUCTIBLES}}').join(xmlValue(`${xolMoney(row.amount,c)} ${text(row.description)}`).replace(/\{/g,'&#123;').replace(/\}/g,'&#125;'))).join('');
+        xml = xml.slice(0,row.start) + replacement + xml.slice(row.end);
+      }
+      if (!(c.situations || []).some(r=>text(r.address))) {
+        const address = findFrameForToken(xml,scanTableFrames(xml),'{{SITUATION}}');
+        if(address){const row=address.frame.rows[address.rowIndex];xml=xml.slice(0,row.start)+xml.slice(row.end);}
+      }
+    }
     if (isProductRecall(c)) {
       if (!(c.situations || []).some(row => text(row.address))) {
         const address = findFrameForToken(xml, scanTableFrames(xml), '{{SITUATION}}');
@@ -1483,17 +1585,20 @@
       const found = findFrameForToken(xml, scanTableFrames(xml), '{{INTEREST}}');
       if (found) {
         const row = found.frame.rows[found.rowIndex], template = xml.slice(row.start, row.end);
+        const next = found.frame.rows[found.rowIndex + 1];
+        const spacer = next && isBlankRowText(xml.slice(next.start, next.end)) ? xml.slice(next.start, next.end) : '';
         const additions = [['COVERED EVENTS', c.productRecall?.events, 'events'], ['COVERED LOSS', c.productRecall?.losses, 'losses']]
           .map(([label, rows, group]) => {
             const value = orderedRecallRows(rows, group).filter(item => item.selected).map(item => text(item.name)).filter(Boolean).join('\n');
-            return template.replace('>INTEREST<', '>' + label + '<').split('{{INTEREST}}').join(xmlValue(value).replace(/\{/g, '&#123;').replace(/\}/g, '&#125;'));
+            return spacer + template.replace('>INTEREST<', '>' + label + '<').split('{{INTEREST}}').join(xmlValue(value).replace(/\{/g, '&#123;').replace(/\}/g, '&#125;'));
           }).join('');
         xml = xml.slice(0, row.end) + additions + xml.slice(row.end);
       }
     }
     [
       { token: '{{INTEREST}}', heading: 'INTEREST', label: 'COVERAGES', value: c.cglCoveragesText },
-      { token: '{{DEDUCTIBLES}}', heading: 'DEDUCTIBLES', label: 'SELF-INSURED RETENTION', value: c.selfInsuredRetention },
+      { token: '{{DEDUCTIBLES}}', heading: 'DEDUCTIBLES', label: 'SELF-INSURED RETENTION', value: isCglXol(c) ? '' : c.selfInsuredRetention },
+      { token: '{{REINSTATEMENT_PROVISIONS}}', heading: 'REINSTATEMENT PROVISIONS', label: 'CO-REINSURANCE WARRANTY', value: isCglXol(c) && !pureFacility(c) ? c.coReinsuranceWarranty : '' },
     ].forEach(item => {
       if (!text(item.value)) return;
       const found = findFrameForToken(xml, scanTableFrames(xml), item.token);
@@ -1521,8 +1626,10 @@
       const found=findFrameForToken(xml,scanTableFrames(xml),item.token);
       if (!found) return;
       const row=found.frame.rows[found.rowIndex];
+      const next=found.frame.rows[found.rowIndex+1];
+      const spacer=next && isBlankRowText(xml.slice(next.start,next.end)) ? xml.slice(next.start,next.end) : '';
       const added=xml.slice(row.start,row.end).replace('>'+item.heading+'<','>'+item.label+'<').split(item.token).join(xmlValue(item.value).replace(/\{/g,'&#123;').replace(/\}/g,'&#125;'));
-      xml=xml.slice(0,row.end)+added+xml.slice(row.end);
+      xml=xml.slice(0,row.end)+spacer+added+xml.slice(row.end);
     });
     if (newCgl(c) && !(c.situations || []).some(r=>text(r.address))) {
       const found=findFrameForToken(xml,scanTableFrames(xml),'{{SITUATION}}');
@@ -1565,14 +1672,22 @@
     return xml;
   }
 
-  async function fillTemplate(base64, c, values, outputType, includeLossNotes = false, keepBankDetails = false) {
+  async function fillTemplate(base64, c, values, outputType, includeLossNotes = false, keepBankDetails = false, commonCoverFooter = null) {
     const zip = await JSZip.loadAsync(base64, { base64: true });
     const names = Object.keys(zip.files).filter(name => /\.xml$/i.test(name));
     await Promise.all(names.map(async name => {
       const file = zip.file(name);
       if (!file) return;
-      let xml = await file.async('string');
-      let changed = false;
+      let xml = commonCoverFooter && name === 'word/footer1.xml' ? commonCoverFooter : await file.async('string');
+      let changed = Boolean(commonCoverFooter && name === 'word/footer1.xml');
+      if (includeLossNotes && isStp(c) && /^word\/header\d+\.xml$/i.test(name)) {
+        const resized = xml.replace(/(c[xy]=["'])1722120(["'])/g, (_, a, b) => a + '1701165' + b).replace(/(c[xy]=["'])986155(["'])/g, (_, a, b) => a + '975360' + b);
+        if (resized !== xml) { xml = resized; changed = true; }
+      }
+      if (includeLossNotes && isStp(c) && name === 'word/document.xml') {
+        const continued = xml.replace(/<w:pgNumType\b[^>]*\/>/g, '');
+        if (continued !== xml) { xml = continued; changed = true; }
+      }
       if (includeLossNotes && /Loss Paid/.test(xml)) { xml=xml.replace(/Loss Paid/g,'Loss Amount');changed=true; }
       if (/^word\/document\.xml$/i.test(name)) {
         if (qsProperty(c)) {
@@ -1581,13 +1696,20 @@
         }
         // Correct the Cover template heading before inserting any Case text.
         if (includeLossNotes) {
-          const heading = xml.replace('<w:t>BREAKFOWN OF SUM INSURED</w:t>', '<w:t>BREAKDOWN OF SUM INSURED</w:t>');
+          const heading = xml.replace('<w:t>BREAKFOWN OF SUM INSURED</w:t>', c?.classOfBusiness === 'Electronic Equipment' ? '<w:t>COVERAGE &amp; SUM INSURED</w:t>' : '<w:t>BREAKDOWN OF SUM INSURED</w:t>');
           // STP's chapter separator is normalized below; a second break inside
           // its INFORMATION table creates a blank page in Word-compatible readers.
           const corrected = stripPropertyXolLocation(isStp(c) ? heading : startCoverInformationPage(heading), c);
           if (corrected !== xml) {
             xml = corrected;
             changed = true;
+          }
+          if (c?.classOfBusiness === 'Electronic Equipment') {
+            const total = findFrameForToken(xml, scanTableFrames(xml), '{{SUM_INSURED_TOTAL}}');
+            if (total) {
+              const row = total.frame.rows[total.rowIndex];
+              xml = xml.slice(0, row.start) + xml.slice(row.end);
+            }
           }
         }
         const information = applyCglInformation(xml, c);
@@ -1608,8 +1730,10 @@
         }
       }
       if (keepBankDetails && /^word\/document\.xml$/i.test(name)) {
-        if (currencyLabel(c) === 'TWD') {
-          const labelled = xml.replace(/(<w:t\b[^>]*>)NTD(<\/w:t>)/g, '$1TWD$2');
+        const orderKept = keepDebitOrderPercentageTogether(xml);
+        if (orderKept !== xml) { xml = orderKept; changed = true; }
+        if (currencyLabel(c) === 'TWD' || (c?.creditNote && currencyLabel(c) === 'USD')) {
+          const labelled = xml.replace(/(<w:t\b[^>]*>)NTD(<\/w:t>)/g, '$1' + currencyLabel(c) + '$2');
           if (labelled !== xml) { xml = labelled; changed = true; }
         }
         const schedule = renderDebitInstalments(xml, c);
@@ -1642,10 +1766,7 @@
         }
       }
       if (/^word\/settings\.xml$/i.test(name)) {
-        // Refresh PAGE / NUMPAGES when Word opens the generated document.
-        const updated = /<w:updateFields\b/.test(xml)
-          ? xml.replace(/<w:updateFields\b[^>]*\/>/, '<w:updateFields w:val="true"/>')
-          : xml.replace('</w:settings>', '<w:updateFields w:val="true"/></w:settings>');
+        const updated = withoutAutomaticFieldUpdate(xml);
         if (updated !== xml) {
           xml = updated;
           changed = true;
@@ -1685,6 +1806,10 @@
           changed = true;
         }
       }
+      if (/^word\/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$/i.test(name)) {
+        const ordered = normalizeWordPropertyOrder(xml);
+        if (ordered !== xml) { xml = ordered; changed = true; }
+      }
       if (changed) zip.file(name, xml);
     }));
     return zip.generateAsync({
@@ -1710,7 +1835,11 @@
   async function generateCover(c, templates, outputType) {
     const key = coverTemplateKey(c);
     if (!templates || !templates[key]) throw new Error(`Missing Word template: ${key}`);
-    return fillTemplate(templates[key], c, commonValues(c), outputType, true);
+    // STP has a legacy footer and logo size. Reuse the same footer as other Cover Notes.
+    const commonCoverFooter = isStp(c)
+      ? await (await JSZip.loadAsync(templates.propertyCover, { base64: true })).file('word/footer1.xml').async('string')
+      : null;
+    return fillTemplate(templates[key], c, commonValues(c), outputType, true, false, commonCoverFooter);
   }
 
   async function generateDebit(c, templates, outputType) {
@@ -1737,7 +1866,7 @@
 
   async function generateCredit(c, templates, outputType) {
     if (!endorsementNote(c)) throw new Error('Credit Note is available only for endorsements.');
-    if (currencyLabel(c) !== 'TWD') throw new Error('Credit Note generation is available only for TWD.');
+    if (!['TWD', 'USD'].includes(currencyLabel(c))) throw new Error('Credit Note generation is available only for TWD and USD.');
     if (!templates || !templates.debitNtd) throw new Error('Missing Word template: debitNtd');
     return generateEndorsementNote(templates.debitNtd, creditCase(c), outputType, true);
   }
@@ -1826,7 +1955,7 @@
     if (!section || !signature) throw new Error('Word letterhead or signature is unavailable.');
     const paragraph = (value, options = {}) => `<w:p><w:pPr>${options.keepNext ? '<w:keepNext/>' : ''}<w:snapToGrid w:val="0"/><w:spacing w:after="${options.after ?? 100}" w:line="240" w:lineRule="auto"/>${options.center ? '<w:jc w:val="center"/>' : ''}</w:pPr><w:r><w:rPr>${options.bold ? '<w:b/>' : ''}</w:rPr><w:t xml:space="preserve">${xmlValue(value)}</w:t></w:r></w:p>`;
     const cell = (value, width, options = {}) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>${paragraph(value, options)}</w:tc>`;
-    const table = (rows, widths, boldLabels = false) => `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tblGrid>${widths.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${rows.map(row => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${row.map((v,i) => cell(v,widths[i],{bold:boldLabels && i===0})).join('')}</w:tr>`).join('')}</w:tbl>`;
+    const table = (rows, widths, boldLabels = false) => `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>${widths.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${rows.map(row => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${row.map((v,i) => cell(v,widths[i],{bold:boldLabels && i===0})).join('')}</w:tr>`).join('')}</w:tbl>`;
     const types = Array.isArray(c.endoTypes) ? c.endoTypes.join(', ') : text(c.endoTypes);
     const details = [
       ['PARENT TW REFERENCE', text(c.parentTwRef) || '—'],
@@ -1849,16 +1978,19 @@
     xml = xml.replace(/<w:body>[\s\S]*?<\/w:body>/, () => `<w:body>${body}</w:body>`);
     xml = normalizeRunTypography(xml);
     xml = resizeTextBlock(xml, 'ENDORSEMENT</w:t>', 'ENDORSEMENT</w:t>', 24);
-    zip.file('word/document.xml', xml);
+    zip.file('word/document.xml', normalizeWordPropertyOrder(xml));
+    // The endorsement uses the same Arabic Page X of Y footer as Cover Note.
+    const coverTemplate = await JSZip.loadAsync(templates.propertyCover, { base64: true });
+    const coverFooter = await coverTemplate.file('word/footer1.xml').async('string');
     for (const name of Object.keys(zip.files).filter(n => /^word\/(?:header\d+|footer\d+|footnotes|endnotes)\.xml$/.test(n))) {
-      let story = normalizeRunTypography(await zip.file(name).async('string'));
-      if (/^word\/footer/.test(name)) {
-        story = reorderFooterPageNumber(story);
-        // Fields update to the actual page count when Word opens or exports.
-        const pageNumber = '<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t xml:space="preserve">Page </w:t></w:r><w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple><w:r><w:t xml:space="preserve"> of </w:t></w:r><w:fldSimple w:instr="NUMPAGES"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>';
-        story = normalizeRunTypography(story.replace('</w:ftr>', pageNumber + '</w:ftr>'));
-      }
-      zip.file(name, story);
+      let story = /^word\/footer/.test(name) ? coverFooter : await zip.file(name).async('string');
+      if (/^word\/footer/.test(name)) story = separateFooterContacts(ensureFooterPageNumber(reorderFooterPageNumber(story)));
+      zip.file(name, normalizeWordPropertyOrder(normalizeRunTypography(story)));
+    }
+    const settingsFile = zip.file('word/settings.xml');
+    if (settingsFile) {
+      const settings = withoutAutomaticFieldUpdate(await settingsFile.async('string'));
+      zip.file('word/settings.xml', settings);
     }
     return zip.generateAsync({type:outputType || 'blob',mimeType:MIME,compression:'DEFLATE',compressionOptions:{level:6}});
   }

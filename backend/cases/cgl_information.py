@@ -24,7 +24,7 @@ def is_standard_cgl(payload):
             continue
         name = str(row.get('name') or '').strip()
         broker = str(row.get('foreignBroker') or '').strip()
-        if re.search(r'\(Facility\)\s*$', name, re.I) or 'swiss re asia' in name.casefold() or ('pws' in broker.casefold() and str(payload.get('reinsuranceStructure') or '').upper() not in ('QS', 'FACULTATIVE')):
+        if re.search(r'\(Facility\)\s*$', name, re.I) or 'swiss re asia' in name.casefold():
             return False
     return True
 
@@ -91,7 +91,9 @@ def normalize_information(payload, errors, *, text, number, date_value, rows):
         temp = {**payload, 'cglInformation': result}
         normalize_extra(payload, temp)
         result = temp['cglInformation']
-    elif is_recall:
+    else:
+        from .cgl_xol import scope as xol_scope
+    if not cgl(payload) and (is_recall or xol_scope(payload)):
         from .placing_rules import BUSINESSES, business_text
         selected = raw.get('insuredBusinessSelections')
         result['insuredBusinessSelections'] = [x for x in selected if x in BUSINESSES] if isinstance(selected, list) else []
@@ -150,7 +152,8 @@ def information_issues(payload):
         add('specialAgreementApplies', 'Special Agreement applicability')
     elif info.get('specialAgreementApplies') == 'applicable' and not filled(payload.get('specialAgreement')):
         issues.append({'field': 'specialAgreement', 'label': 'Special Agreement'})
-    if is_recall:
+    from .cgl_xol import scope as xol_scope
+    if is_recall or xol_scope(payload):
         from .placing_rules import BUSINESSES, REGIONS
         selected = info.get('insuredBusinessSelections')
         if not isinstance(selected, list) or not selected or any(x not in BUSINESSES for x in selected):
@@ -213,6 +216,8 @@ def retroactive_text(info):
 
 
 def normalize_aggregate(inp, value):
+    from .cgl_xol import scope as xol_scope
+    if xol_scope(value): return
     if not is_standard_cgl(value): return
     mode = inp.get('cglAggregateMode')
     if mode not in ('auto', 'manual'):
@@ -223,6 +228,8 @@ def normalize_aggregate(inp, value):
 
 
 def aggregate_issues(p):
+    from .cgl_xol import scope as xol_scope
+    if xol_scope(p): return []
     if not is_standard_cgl(p): return []
     value = p.get('aggregateLimit')
     if value is None or str(value).strip() == '' or not js_is_finite(js_to_number(value)) or js_to_number(value) <= 0:
@@ -231,6 +238,8 @@ def aggregate_issues(p):
 
 
 def inherit_aggregate(payload):
+    from .cgl_xol import scope as xol_scope
+    if xol_scope(payload): return
     if not is_standard_cgl(payload): return
     raw = payload.get('aggregateLimit')
     if raw is None or str(raw).strip() == '' or (js_is_finite(js_to_number(raw)) and js_to_number(raw) == 0):

@@ -16,7 +16,7 @@ NONE = 'None - other than as may exist in this document or in the wording that f
 RETENTION = 'Advice of Reinsured’s retention waived'
 
 def enabled(p):
-    return isinstance(p, dict) and p.get(KEY) == VERSION and str(p.get('reinsuranceStructure') or '').upper() == 'QS' and p.get('classOfBusiness') in ('Property', 'Commercial General Liability', 'Product Recall')
+    return isinstance(p, dict) and p.get(KEY) == VERSION and (str(p.get('reinsuranceStructure') or '').upper() == 'QS' and p.get('classOfBusiness') in ('Property', 'Electronic Equipment', 'Commercial General Liability', 'Product Recall') or p.get('propertyXolRules') == 'property-xol-v1' and p.get('classOfBusiness') == 'Property' and str(p.get('reinsuranceStructure') or '').upper() == 'XOL')
 
 def cgl(p):
     return enabled(p) and p.get('classOfBusiness') == 'Commercial General Liability'
@@ -33,6 +33,8 @@ def has_ordinary(p):
 
 def promote(p, source=None):
     p[KEY] = VERSION
+    if p.get('classOfBusiness') == 'Property' and str(p.get('reinsuranceStructure') or '').upper() == 'XOL':
+        p['propertyXolRules'] = 'property-xol-v1'
     if p.get('classOfBusiness') != 'Commercial General Liability':
         return p
     info = p.setdefault('cglInformation', {})
@@ -115,7 +117,7 @@ def extra_issues(p):
         return []
     out = []
     def add(field, label): out.append({'field': field, 'label': label})
-    if p.get('classOfBusiness') == 'Property':
+    if p.get('classOfBusiness') in ('Property', 'Electronic Equipment'):
         if not str(p.get('basisOfValuation') or '').strip(): add('basisOfValuation', 'Basis of Valuation')
     if cgl(p):
         if not str(p.get('deductibles') or '').strip() and not str(p.get('selfInsuredRetention') or '').strip():

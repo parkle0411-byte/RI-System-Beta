@@ -148,7 +148,8 @@ def payment_terms_signature(payload):
     from .calc.swiss_facility import applies as swiss_applies, is_swiss_facility
     swiss = swiss_applies(payload)
     from .accounting_policy import fixed_cedant
-    fixed = swiss or fixed_cedant(payload)
+    from .cgl_xol import scope as cgl_xol_scope
+    fixed = fixed_cedant(payload) if cgl_xol_scope(payload) else swiss or fixed_cedant(payload)
     def installment_mapping(row,reinsurers):
         value=get(row,"reinsurerPaymentTerms")
         if not any((allianz_target(payload, get(r,"name")) or (ga_target(payload,get(r,"name")) or qbe_target(payload,get(r,"name")))) for r in (reinsurers if is_array(reinsurers) else [])):

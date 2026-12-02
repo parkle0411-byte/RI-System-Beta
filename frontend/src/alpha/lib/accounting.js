@@ -205,11 +205,12 @@ export function premiumPeriodAmounts(caseData) {
   if (overseaEnabled(caseData) && caseData.installmentEnabled) return overseaPeriods(caseData).map(r=>({leg1:0,leg2:0,leg3:r.amount}))
   const rows = caseData?.performanceInstallments || [];
   if (!rows.length) return [];
-  let weights = rows.map(row => Math.max(0, Number(row.premium != null && row.premium !== '' ? row.premium : row.ratio) || 0));
+  let weights = rows.map(row => Math.max(0, Number(caseData?.parentTwRef ? row.ratio : row.premium != null && row.premium !== '' ? row.premium : row.ratio) || 0));
   let sum = weights.reduce((a, b) => a + b, 0);
   if (sum <= 0) { weights = rows.map(() => 1); sum = rows.length; }
   const round = value => premiumMoney(value, caseData);
   const allocate = total => {
+    if (caseData?.parentTwRef && total < 0) return allocate(-total).map(v=>-v)
     if(propertyEnabled(caseData)&&!legacyMath(caseData))return propertyPeriodAllocate(total,weights,caseData);
     const amounts = weights.map(w => round(total * w / sum));
     amounts[0] = round(amounts[0] + round(total - amounts.reduce((a, b) => a + b, 0)));

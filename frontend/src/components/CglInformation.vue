@@ -4,13 +4,14 @@ import DraftNumber from './DraftNumber.vue'
 import DraftDate from './DraftDate.vue'
 import { computed, ref, watch } from 'vue'
 import { newCgl, BUSINESS_OPTIONS, REGION_OPTIONS, businessText } from '../alpha/placingRules'
+import { cglXolScope } from '../alpha/cglXol'
 import { ElMessageBox } from 'element-plus'
 import { CGL_CURRENCIES, CGL_POLICY_FORMS, CGL_TERRITORIES, cglInformationIssues } from '../alpha/cglInformation'
 import { clientKey } from '../alpha/constants'
 import { formatMoneyInput, parseMoneyInput } from '../alpha/format'
 import { recallScope } from '../alpha/productRecall'
 const props = defineProps({ payload: { type: Object, required: true }, reviewAttempted: Boolean, relaxed: Boolean })
-const structured = p => newCgl(p) || recallScope(p)
+const structured = p => newCgl(p) || cglXolScope(p) || recallScope(p)
 const info = computed(() => props.payload.cglInformation)
 watch(() => [info.value.insuredBusinessSelections, info.value.insuredBusinessOther], () => { if (structured(props.payload)) info.value.insuredBusiness = businessText(info.value) }, { deep: true })
 const issues = computed(() => props.reviewAttempted ? cglInformationIssues(props.payload) : [])

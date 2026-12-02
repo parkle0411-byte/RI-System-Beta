@@ -143,6 +143,8 @@ def days_between_dates(date_from, date_to):
 
 
 def allocate(total, installments, case_data=None):
+    if isinstance(case_data,dict) and case_data.get('parentTwRef') and total < 0:
+        return [-value for value in allocate(-total, installments, case_data)]
     from ..property_original import enabled, num, money as exact_money
     from ..accounting_policy import legacy_math
     if enabled(case_data) and not legacy_math(case_data):
@@ -193,7 +195,7 @@ def payment_installments(case_data):
         result = []
         for index, row in enumerate(rows):
             entry = js_spread(row)
-            weight = num(get(row, "premium"))
+            weight = num(get(row, "ratio")) if js_truthy(get(case_data, "parentTwRef")) else num(get(row, "premium"))
             if weight is None:
                 weight = num(get(row, "ratio"))
             if weight is None:

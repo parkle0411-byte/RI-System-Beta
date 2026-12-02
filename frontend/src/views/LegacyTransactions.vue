@@ -12,6 +12,33 @@ const importFile=ref(null),importList=ref([]),importPreview=ref(null),importing=
 const transferOpen=ref(false),transferTarget=ref(null),transferReason=ref('')
 const reasonOpen=ref(false),reason=ref({code:'',label:'',active:true})
 const deleteTarget=ref(null),deleteReason=ref(''),deleting=ref(false)
+// 2026-12-02 stage 1: correct fields that change neither accounts nor Production (reason required).
+const fixOpen=ref(false),fixForm=ref({}),fixReason=ref(''),fixing=ref(false)
+const MONEY_KEYS=['gross','share','commissionRate','taxRate','brokerage','claim']
+const fixValue=k=>k==='aePct'?Number(fixForm.value[k]):MONEY_KEYS.includes(k)?(fixForm.value[k]==null||String(fixForm.value[k]).trim()===''?'':Number(fixForm.value[k])):String(fixForm.value[k]??'').trim()
+const fixChanged=computed(()=>Object.keys(selected.value?.editableFields||{}).filter(k=>{
+  const v=fixValue(k),o=(selected.value?.editableValues||{})[k]
+  if(MONEY_KEYS.includes(k)||k==='aePct'){
+    const blank=o==null||o===''
+    if(v===''||v==null||Number.isNaN(v))return !blank
+    return blank?v!==0:Number(v)!==Number(o)   // an empty number box reads as 0
+  }
+  return String(v)!==String(o??'')}))
+async function openFix(){
+  try{options.value=await api('/api/legacy/options')}catch(e){}
+  const cur=selected.value.editableValues||{}
+  fixForm.value=Object.fromEntries(Object.keys(selected.value.editableFields).map(k=>[k,MONEY_KEYS.includes(k)||k==='aePct'?(cur[k]==null||cur[k]===''?null:Number(cur[k])):cur[k]==null?'':String(cur[k])]))
+  fixReason.value='';fixOpen.value=true
+}
+async function saveFix(){
+  fixing.value=true
+  try{
+    const data=Object.fromEntries(fixChanged.value.map(k=>[k,fixValue(k)]))
+    selected.value=await api('/api/legacy',{method:'PATCH',body:{id:selected.value.uid,version:selected.value.version,action:'edit_fields',data,reason:fixReason.value.trim()}})
+    fixOpen.value=false;ElMessage.success('Transaction corrected.');await open(selected.value.uid);await load()
+  }catch(e){ElMessage.error(e.message)}finally{fixing.value=false}
+}
+const changeText=c=>Object.entries(c||{}).map(([k,v])=>`${(selected.value?.editableFields||{})[k]||k}: ${v.before===''||v.before==null?'—':v.before} → ${v.after===''||v.after==null?'—':v.after}`).join('; ')
 const entryOpen=ref(false),entry=ref(null),options=ref({people:[],parties:[],rules:[],reasons:[]})
 const amounts=computed(()=>selected.value?.data?.amounts || {})
 const moneyLabels={gross:'100% Premium',premium:'Our Share Premium',commission:'R/I Comm.',tax:'Tax',
@@ -139,11 +166,26 @@ onMounted(async()=>{await load();if(route.query.id)await open(route.query.id)})
         <el-alert v-if="selected.performance?.awaitingFx" title="Awaiting FX for the selected Revenue Month. Original-currency Accounting remains available." type="warning" :closable="false"/><el-descriptions title="Performance Conversion" :column="2" border><el-descriptions-item label="Exchange Rate">{{number(selected.performance?.rate)}}</el-descriptions-item><el-descriptions-item label="Total Brokerage (TWD)">{{number(selected.performance?.incomeTwd)}}</el-descriptions-item></el-descriptions>
         <el-table :data="selected.performance?.people || []" style="margin-top:18px"><el-table-column prop="name" label="Performance Recipient"/><el-table-column label="Role"><template #default="{$index}">{{$index===0?'AE':'Sub AE'}}</template></el-table-column><el-table-column label="Brokerage (TWD)"><template #default="{row}">{{number(row.income)}}</template></el-table-column></el-table>
         <el-descriptions title="Original Accounting Information" :column="2" border><el-descriptions-item label="Collection Reminder Date">{{selected.data.receiveReminder||'—'}}</el-descriptions-item><el-descriptions-item label="Payment Reminder Date">{{selected.data.payReminder||'—'}}</el-descriptions-item><el-descriptions-item v-for="(value,key) in selected.data.accountingReferences||{}" :key="key" :label="key">{{value||'—'}}</el-descriptions-item></el-descriptions>
-        <el-collapse><el-collapse-item v-if="selected.historical||selected.imported" title="Original Excel Data" name="original"><el-descriptions :column="2" border><el-descriptions-item v-for="(value,key) in selected.original" :key="key" :label="key">{{value}}</el-descriptions-item></el-descriptions></el-collapse-item><el-collapse-item title="History and Reasons" name="audit"><el-table :data="selected.audit||[]"><el-table-column prop="at" label="Time"/><el-table-column prop="actor" label="Actor"/><el-table-column prop="action" label="Action"/><el-table-column prop="reason" label="Reason"/></el-table></el-collapse-item></el-collapse>
+        <el-collapse><el-collapse-item v-if="selected.historical||selected.imported" title="Original Excel Data" name="original"><el-descriptions :column="2" border><el-descriptions-item v-for="(value,key) in selected.original" :key="key" :label="key">{{value}}</el-descriptions-item></el-descriptions></el-collapse-item><el-collapse-item title="History and Reasons" name="audit"><el-table :data="selected.audit||[]"><el-table-column prop="at" label="Time"/><el-table-column prop="actor" label="Actor"/><el-table-column prop="action" label="Action"/><el-table-column prop="reason" label="Reason"/><el-table-column label="Changes" min-width="260"><template #default="{row}">{{changeText(row.changes)}}</template></el-table-column></el-table></el-collapse-item></el-collapse>
       </template>
-      <template #footer><el-button v-if="selected?.permissions?.delete" type="danger" plain data-testid="legacy-delete-draft" @click="askDelete(selected)">Delete Draft</el-button><el-button v-if="selected?.permissions?.transfer" @click="openTransfer">Transfer Draft</el-button><el-button v-if="selected?.permissions?.retract" @click="retract">Return to Draft</el-button><el-button v-if="selected?.permissions?.edit" type="primary" @click="edit">Edit Draft</el-button><template v-if="selected?.status==='confirmed' && can('cases.write')"><el-button v-if="['premium','endorsement'].includes(selected.data?.kind||'premium')" type="primary" @click="start('endorsement')">New Endorsement</el-button><el-button v-if="(selected.data?.kind||'premium')==='premium'" type="primary" @click="start('claim')">New Claim</el-button></template><el-button @click="dialog=false">Close</el-button></template>
+      <template #footer><el-button v-if="selected?.permissions?.editFields" data-testid="legacy-edit-fields" @click="openFix">Correct Details</el-button><el-button v-if="selected?.permissions?.delete" type="danger" plain data-testid="legacy-delete-draft" @click="askDelete(selected)">Delete Draft</el-button><el-button v-if="selected?.permissions?.transfer" @click="openTransfer">Transfer Draft</el-button><el-button v-if="selected?.permissions?.retract" @click="retract">Return to Draft</el-button><el-button v-if="selected?.permissions?.edit" type="primary" @click="edit">Edit Draft</el-button><template v-if="selected?.status==='confirmed' && can('cases.write')"><el-button v-if="['premium','endorsement'].includes(selected.data?.kind||'premium')" type="primary" @click="start('endorsement')">New Endorsement</el-button><el-button v-if="(selected.data?.kind||'premium')==='premium'" type="primary" @click="start('claim')">New Claim</el-button></template><el-button @click="dialog=false">Close</el-button></template>
     </el-dialog>
     <el-dialog v-model="entryOpen" :title="entry?.data.kind==='claim'?'Claim Draft':'Endorsement Draft'" width="min(1100px,96vw)" :close-on-click-modal="false" :close-on-press-escape="false"><LegacyEntryEditor v-if="entryOpen" :transaction="entry" :options="options" @saved="saved" @delete="askDelete" @close="entryOpen=false"/></el-dialog>
+    <el-dialog v-model="fixOpen" title="Correct Details" width="min(800px,96vw)" append-to-body data-testid="legacy-edit-fields-dialog" :close-on-click-modal="false">
+      <el-alert title="Amounts change only on a side not yet received or paid and not in a Finance review (cancel the review batch first); otherwise use an endorsement. If the Revenue Month is historical or its Production is closed, the change is posted in the current open month (previous figures reversed, new figures listed). Due dates stay. The Original Excel Data is kept unchanged; the change and its reason are kept in History and Reasons." type="info" :closable="false" show-icon/>
+      <el-form label-position="top" class="fix-form" @submit.prevent>
+        <el-form-item v-for="(label,key) in selected?.editableFields||{}" :key="key" :label="label" :required="key==='insured'">
+          <el-select v-if="key==='newRenew'" v-model="fixForm[key]"><el-option label="New" value="New"/><el-option label="Renew" value="Renew"/></el-select>
+          <el-date-picker v-else-if="key==='lossDate'" v-model="fixForm[key]" value-format="YYYY-MM-DD"/>
+          <el-select v-else-if="key==='aePct'" v-model="fixForm[key]"><el-option label="100 (no Sub AE)" :value="100"/><el-option label="70 / 30" :value="70"/><el-option label="40 / 60" :value="40"/></el-select>
+          <el-select v-else-if="key==='ae'||key==='subAe'" v-model="fixForm[key]" filterable :clearable="key==='subAe'"><el-option v-for="p in options.people||[]" :key="p.id" :label="p.name" :value="p.name"/></el-select>
+          <el-input-number v-else-if="MONEY_KEYS.includes(key)" v-model="fixForm[key]" :controls="false"/>
+          <el-input v-else v-model="fixForm[key]" :type="['remark','brokerageNote','claimNote','causeOfLoss'].includes(key)?'textarea':'text'"/>
+        </el-form-item>
+        <el-form-item label="Reason for Correction" required><el-input v-model="fixReason" type="textarea" maxlength="500" show-word-limit/></el-form-item>
+      </el-form>
+      <template #footer><el-button :disabled="fixing" @click="fixOpen=false">Cancel</el-button><el-button type="primary" :loading="fixing" :disabled="!fixChanged.length||!fixReason.trim()" data-testid="legacy-edit-fields-save" @click="saveFix">Save Correction</el-button></template>
+    </el-dialog>
     <el-dialog :model-value="!!deleteTarget" title="Delete Draft" width="min(600px,96vw)" append-to-body data-testid="legacy-delete-dialog" :close-on-click-modal="false" :show-close="!deleting" :close-on-press-escape="!deleting" @update:model-value="v=>{if(!v)deleteTarget=null}"><template v-if="deleteTarget"><el-alert :title="`This permanently deletes the ${deleteTarget.data.kind==='claim'?'claim':'endorsement'} draft for ${deleteTarget.data.sourceReference||'—'}. It cannot be restored here; the reason and the draft content are kept in the history log.`" type="warning" :closable="false" show-icon/><el-form label-position="top" @submit.prevent><el-form-item label="Deletion Reason" required><el-input v-model="deleteReason" type="textarea" maxlength="500" show-word-limit/></el-form-item></el-form></template><template #footer><el-button :disabled="deleting" @click="deleteTarget=null">Cancel</el-button><el-button type="danger" :loading="deleting" :disabled="!deleteReason.trim()" data-testid="legacy-delete-confirm" @click="deleteDraft">Delete Draft</el-button></template></el-dialog>
     <el-dialog v-model="transferOpen" title="Transfer Draft" width="min(600px,96vw)"><el-form label-position="top"><el-form-item label="New Owner" required><el-select v-model="transferTarget" filterable><el-option v-for="p in options.people.filter(p=>['sales','general_manager','admin'].includes(p.role_code))" :key="p.id" :label="p.name" :value="p.id"/></el-select></el-form-item><el-form-item label="Transfer Reason" required><el-input v-model="transferReason" type="textarea"/></el-form-item></el-form><template #footer><el-button @click="transferOpen=false">Close</el-button><el-button type="primary" @click="transfer">Transfer Draft</el-button></template></el-dialog>
     <el-dialog v-model="reasonOpen" title="Configure Endorsement Reasons" width="min(600px,96vw)"><el-select :model-value="reason.code" placeholder="Select a reason to edit" @change="chooseReason"><el-option v-for="r in options.reasons" :key="r.code" :label="r.label+(r.active?'':' (Inactive)')" :value="r.code"/></el-select><el-button @click="newReason">Add New Reason</el-button><el-form label-position="top"><el-form-item label="English Label"><el-input v-model="reason.label"/></el-form-item><el-form-item label="Active"><el-switch v-model="reason.active"/></el-form-item></el-form><template #footer><el-button @click="reasonOpen=false">Close</el-button><el-button type="primary" :disabled="!reason.code" @click="saveReason">Save Reason</el-button></template></el-dialog>
@@ -178,4 +220,5 @@ onMounted(async()=>{await load();if(route.query.id)await open(route.query.id)})
 </template>
 <style scoped>
 .legacy-page{display:grid;gap:18px}.legacy-toolbar{display:flex;gap:12px;align-items:center}.legacy-toolbar>.el-input{max-width:650px}.el-descriptions,.el-collapse{margin-top:18px}.legacy-manifest{max-height:400px;overflow:auto;white-space:pre-wrap}.loss-group-title{margin:18px 0 6px}.loss-group-total{text-align:right;font-weight:500;margin:6px 0 0}.legacy-import{display:grid;gap:12px;margin-bottom:18px}.legacy-import h3{margin:0}.legacy-import p{margin:0}.legacy-import-actions{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}@media(max-width:700px){.legacy-toolbar{flex-wrap:wrap}}
+.fix-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px;margin-top:16px}.fix-form .el-select,.fix-form .el-date-editor,.fix-form .el-input-number{width:100%}@media(max-width:700px){.fix-form{grid-template-columns:1fr}}
 </style>

@@ -17,7 +17,7 @@ def check(name,ok,detail=''):
 def ready():
  return dict(coverages=['Premises-Operations Liability'],reinsuranceStructure='QS',classOfBusiness='Commercial General Liability',classCode='GL',currency='USD',newOrRenew='New',ae='CGL QA AE',
   typePrefix='Commercial General Liability',originalInsured='CGL QA Insured',reinsured='CGL QA Cedant',policyFrom='2026-01-01',policyTo='2027-01-01',
-  situations=[dict(address='QA Road',postcode='100')],interest='Liability under original policy',limitOfLiability=1000000,deductibles='As original',originalConditions='As original',
+  situations=[dict(address='QA Road',postcode='100')],interest='Liability under original policy',limitOfLiability=1000000,deductibles='As original',originalExclusions='As original',originalConditions='As original',
   reinsuredRetention='Advice waived',originalPremium=1000,paymentTermsDays=90,lossAdvisedDate='2026-01-01',lossRecordYears=5,occupation='',construction='',sumInsured=[],
   reinsurers=[dict(name='CGL QA Reinsurer',sharePct=100,premium=1000,riCommPct=10,taxPct=0,paymentTermsDays=90)],
   cglInformation=dict(policyForm='Occurrence Form',territorialLimits='Worldwide excluding USA/Canada',insuredBusiness='Manufacturing\nWholesale',insuredProducts='QA products',
@@ -60,8 +60,9 @@ try:
   p=copy.deepcopy(base);p['cglInformation'].update(retroactiveDate='2020-01-01',extendedReportingApplies='applicable',extendedReportingPeriod='HIDDEN ERP',territorialOther='HIDDEN TERRITORY');p['specialAgreement']='HIDDEN AGREEMENT'
   v=normalize_draft(p)['value'];check('inactive dependent content cleared on API normalization',all(v['cglInformation'][key]=='' for key in ['retroactiveDate','extendedReportingApplies','extendedReportingPeriod','territorialOther']) and v['specialAgreement']=='')
   p=copy.deepcopy(base);p['cglInformation']['specialAgreementApplies']='applicable';check('applicable agreement requires text',bool(information_issues(p)));p['specialAgreement']='Agreed';check('agreement text accepted',not information_issues(p))
-  for name,patch in [('Property',dict(classOfBusiness='Property')),('Facility',dict(reinsurers=[dict(name='QA (Facility)')])),('PWS',dict(reinsuranceStructure='XOL',reinsurers=[dict(name='QA',foreignBroker='PWS Global Risks Limited')])),('Swiss',dict(reinsurers=[dict(name='Swiss Re Asia Pte. Ltd., Hong Kong Branch')]))]:
+  for name,patch in [('Property',dict(classOfBusiness='Property')),('Facility',dict(reinsurers=[dict(name='QA (Facility)')])),('Swiss',dict(reinsurers=[dict(name='Swiss Re Asia Pte. Ltd., Hong Kong Branch')]))]:
    p=copy.deepcopy(base);p.update(patch);check(name+' scope unchanged',not is_standard_cgl(p) and not information_issues(p))
+  check('PWS XOL now uses CGL information',is_standard_cgl({**base,'reinsuranceStructure':'XOL','reinsurers':[dict(name='QA',foreignBroker='PWS Global Risks Limited')]}))
   p=copy.deepcopy(base);p['classOfBusiness']='Property';check('Property still requires occupation construction sums',{'occupation','construction','sumInsured'}.issubset({i['field'] for i in validate_announce_ready(p)}))
   incomplete=copy.deepcopy(base);incomplete['cglInformation']={}
   response=call('post','/api/cases',{'case':incomplete});check('incomplete Information saves Draft',response.status_code==201,response.content[:300]);uid=response.json()['case']['caseUid'];case=Case.objects.get(case_uid=uid)

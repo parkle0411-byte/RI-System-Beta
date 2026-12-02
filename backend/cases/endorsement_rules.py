@@ -5,6 +5,7 @@ separately; period/completeness checks apply at Review/Announce.
 """
 import calendar
 import copy
+import re
 from datetime import date
 
 VERSION = 'facultative-v1'
@@ -104,15 +105,59 @@ def apply_fixed(p, context):
         return [{**(submitted[i] if i < len(submitted) and isinstance(submitted[i], dict) else {}),
                  **copy.deepcopy(row)} for i, row in enumerate(context['reinsurers'])]
     p['reinsurers'] = fixed_rows(p.get('reinsurers'))
-    if not oversea_enabled(p):
-        p['installmentEnabled'], p['performanceInstallments'] = False, []
+    if p.get('installmentEnabled') and not oversea_enabled(p):
+        for period in p.get('performanceInstallments') or []:
+            if isinstance(period, dict):
+                period['paymentTermsDays'] = p.get('paymentTermsDays')
+                period['reinsurerPaymentTerms'] = {f'r{i+1}': row.get('paymentTermsDays') for i,row in enumerate(p['reinsurers'])}
     if isinstance(p.get('draftInput'), dict):
         raw = p['draftInput']
         for key in FIXED:
             raw[key] = copy.deepcopy(p[key])
         raw['reinsurers'] = fixed_rows(raw.get('reinsurers'))
-        if not oversea_enabled(p):
-            raw['installmentEnabled'], raw['performanceInstallments'] = False, []
+        if raw.get('installmentEnabled') and not oversea_enabled(p):
+            for period in raw.get('performanceInstallments') or []:
+                if isinstance(period,dict):
+                    period['paymentTermsDays'] = p.get('paymentTermsDays')
+                    period['reinsurerPaymentTerms'] = {f'r{i+1}': row.get('paymentTermsDays') for i,row in enumerate(p['reinsurers'])}
+
+def installment_issues(p):
+    from decimal import Decimal, InvalidOperation
+    from .oversea import enabled as oversea_enabled
+    if not p.get('parentTwRef') or not p.get('installmentEnabled') or oversea_enabled(p): return []
+    from .calc.payment_terms import allocate
+    out=[]
+    def add(field,label): out.append({'field':field,'label':label})
+    rows=p.get('performanceInstallments') if isinstance(p.get('performanceInstallments'),list) else []
+    if len(rows)<2: add('performanceInstallments','Use at least two installments.')
+    weights=[]; previous=None; start=day(p.get('endoEffectiveDate')); end=day(p.get('policyTo'))
+    for i,r in enumerate(rows):
+        if not isinstance(r,dict): add('performanceInstallments','Invalid installment.');continue
+        try:
+            ratio=Decimal(str(r.get('ratio')))
+            if not ratio.is_finite() or not 0<ratio<=100 or ratio != ratio.quantize(Decimal('.00000001')): raise ValueError()
+            weights.append({'weight':ratio})
+        except (InvalidOperation,ValueError): add(f'performanceInstallments.{i}.ratio','Enter a ratio greater than 0 with at most 8 decimal places.')
+        stamp=day(r.get('paymentBaseDate'))
+        if not stamp or not start or not end or not start<=stamp<=end or previous and stamp<=previous:
+            add(f'performanceInstallments.{i}.paymentBaseDate','Dates must be strictly increasing and within the endorsement period.')
+        if stamp: previous=stamp
+        month=str(r.get('performanceMonth') or '')
+        announce=str(p.get('endorsementAnnouncedAt') or p.get('announcedAt') or date.today().isoformat())[:7]
+        if not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])',month) or stamp and month<stamp.isoformat()[:7] or announce and month<announce:
+            add(f'performanceInstallments.{i}.performanceMonth','Performance Month cannot be earlier than the base date or Announce month.')
+    if len(weights)==len(rows) and sum(r['weight'] for r in weights)!=100:
+        add('performanceInstallments','Installment ratios must total 100%.')
+    if len(weights)==len(rows) and len(rows)>=2:
+        amounts=[('originalPremium','100% Premium',p.get('originalPremium'))]+[(f'reinsurers.{i}.premium',f'Reinsurer {i+1} Premium',r.get('premium')) for i,r in enumerate(p.get('reinsurers') or []) if isinstance(r,dict)]
+        for field,label,raw in amounts:
+            try: value=Decimal(str(raw))
+            except (InvalidOperation,ValueError): continue
+            if not value.is_finite() or value==0:
+                add(field,label+' adjustment must not be 0 for an installment endorsement.')
+            elif any(v==0 for v in allocate(float(value),weights,p)):
+                add(field,label+' allocation must be nonzero in every installment; adjust the ratios.')
+    return out
 
 
 def endorsement_issues(p, context=None):

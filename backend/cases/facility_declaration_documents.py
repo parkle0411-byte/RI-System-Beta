@@ -67,6 +67,8 @@ class FacilityDeclarationDocumentsView(NoStoreMixin, APIView):
         written = False
         try:
             with serialized(PRODUCTION_SOURCES):
+                from .reference_leases import enforce_case_lease
+                enforce_case_lease(request, declaration.facility)
                 declaration = FacilityDeclaration.objects.select_for_update().get(pk=declaration.pk)
                 if declaration.status != 'draft':
                     return error(409, 'declaration_not_draft', 'Evidence can be added to a Draft Declaration only.')

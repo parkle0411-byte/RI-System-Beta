@@ -28,8 +28,10 @@ try:
         tag=uuid4().hex[:8];user=User.objects.create_user(username='zz.addval.'+tag)
         principal=Personnel.objects.create(name='ZZ Addval '+tag,department='admin',role_code='admin',is_active=True,
             auth_user_id=str(user.pk),account_status='active',created_by='qa',updated_by='qa')
+        from qa.workspace_factory import WorkspaceFactory
+        workspace = WorkspaceFactory(factory)
         def api(view,body,method='post'):
-            req=getattr(factory,method)('/',body,format='json');force_authenticate(req,user=user);return view.as_view()(req)
+            return workspace.call(view,method,body,principal,user)
         helpers={};exec(open('qa/suites/production_api.py').read().split('\ntry:\n')[0],helpers)
         def case_for(month):
             payload=normalize_draft(helpers['ready'](currency='TWD',ownerPersonnelId=principal.pk,policyFrom=month+'-01',

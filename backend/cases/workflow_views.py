@@ -36,6 +36,8 @@ from .sum_insured import limit_warning
 from .models import Case, CaseDocument, ReferenceSequence
 from .manual_reference import prepare_auw_workflow_draft, is_pure_auw_case, manual_reference_error, reference_in_use
 from .renewal_premiums import RenewalPremiumError, calculate_renewal_premiums, renewal_installment_issues
+from .reference_collections import (CollectionBusy, CollectionConflict, ensure_original_collection,
+                                    link_renewal, mark_original_announced, record_missing_files)
 
 DISPLAY_VERSION = "V 0.003"
 ACCOUNTING_DEPARTMENTS = ("accounting", "finance")
@@ -124,12 +126,16 @@ class AnnounceView(NoStoreMixin, APIView):
                 response = self._announce(request, case_uid, expected_version, body, actor_info)
         except IntegrityError:
             conflict = _error(409, "reference_conflict", "The TW Reference is already in use. Reload and try again.")
+        except CollectionConflict as exc:
+            conflict = _error(409, 'reference_lineage_review_required', str(exc))
         return conflict or response
 
     def _announce(self, request, case_uid, expected_version, body, actor_info):
         current = _find_case(case_uid, lock=True)
         if current is None:
             return _error(404, "case_not_found", "Case was not found.")
+        from .reference_leases import enforce_case_lease
+        enforce_case_lease(request, current)
         if current.status != "draft":
             return _error(409, "only_draft_can_announce", "Only a Draft case can be Announced.")
         if current.row_version != expected_version:
@@ -160,8 +166,6 @@ class AnnounceView(NoStoreMixin, APIView):
             if latest is not None and latest.pk != current.pk:
                 return _error(409, 'latest_endorsement_required', 'A newer endorsement exists. Continue from the latest case in the chain.', latestCaseUid=str(latest.case_uid))
             from .oversea import enabled as oversea_enabled
-            if not oversea_enabled(current.payload) and (payload.get("installmentEnabled") is True or payload.get("performanceInstallments")):
-                return _error(400, "endorsement_installments_not_allowed", "Endorsements must use a single premium settlement.")
             from .endorsement_rules import context_for, apply_fixed
             apply_fixed(payload, context_for(current))
             apply_endorsement_terms(payload, root, announced_at=now)
@@ -183,7 +187,8 @@ class AnnounceView(NoStoreMixin, APIView):
         from .personnel_identity import ae_email
         if not ae_email(payload):
             issues.append({'field': 'aeEmail', 'label': 'Account Executive must have a valid Email.'})
-        if current.case_kind == "renewal":
+        from .oversea import enabled as oversea_enabled
+        if current.case_kind == "renewal" and not oversea_enabled(payload):
             issues.extend(renewal_installment_issues(payload))
         if issues:
             n = len(issues)
@@ -301,6 +306,9 @@ class AnnounceView(NoStoreMixin, APIView):
         current.payload = payload
         current.updated_by = actor_info["id"]
         current.save()
+        if current.case_kind != 'endorsement':
+            ensure_original_collection(current)
+            mark_original_announced(current)
         deferrals = defer_closed_production(current, actor_info, request_id_from(request))
 
         after = _snapshot_data(current, payload, documentReview=review, productionDeferrals=deferrals)
@@ -397,6 +405,8 @@ class WorkflowView(NoStoreMixin, APIView):
                 source = _find_case(case_uid, lock=True)
                 if source is None:
                     return _error(404, "case_not_found", "Case was not found.")
+                from .reference_leases import enforce_case_lease
+                enforce_case_lease(request, source)
                 if action not in handlers:
                     return _error(400, "unsupported_action", "Unsupported case workflow action.")
                 from .data_integrity import response_error
@@ -405,6 +415,10 @@ class WorkflowView(NoStoreMixin, APIView):
                 return handlers[action](source, request, body, actor_info)
         except IntegrityError:
             return _error(409, "version_conflict", "This case changed while the action was being applied. Reload and try again.")
+        except CollectionBusy as exc:
+            return _error(409, 'reference_collection_busy', str(exc), holder=exc.holder)
+        except CollectionConflict as exc:
+            return _error(409, 'reference_lineage_review_required', str(exc))
 
     # ---- Endorsement ----
     def create_endorsement(self, source, request, body, actor_info):
@@ -447,6 +461,8 @@ class WorkflowView(NoStoreMixin, APIView):
         case_uid = uuid.uuid4()
         created = self._insert_child(source, case_uid, "endorsement", root.pk, payload, actor_info,
                                      source.effective_date, source.expiration_date)
+        from .reference_leases import initial_case_lease
+        lease = initial_case_lease(request, created, body.get('nextWorkspaceToken'))
         after = {"caseUid": str(case_uid), "rootCaseUid": str(root.case_uid), "parentCaseId": root.pk,
                  "status": "draft", "rowVersion": 1, "payload": payload}
         record_snapshot(entity_type="case", entity_id=case_uid, version=1, reason="endorsement_created",
@@ -455,13 +471,11 @@ class WorkflowView(NoStoreMixin, APIView):
                      before={"sourceCaseUid": str(source.case_uid), "sourceRowVersion": source.row_version},
                      after={k: v for k, v in after.items() if k != "rowVersion"}, actor=actor_info,
                      request_id=request_id_from(request), metadata={"endorsementSequence": payload["endorsementSeq"]})
-        return Response({"ok": True, "case": {**case_view(created, payload), "payload": payload}}, status=201)
+        return Response({"ok": True, "case": {**case_view(created, payload), "payload": payload},
+                         "workspaceLease": lease}, status=201)
 
     # ---- Renewal ----
     def create_renewal(self, source, request, body, actor_info):
-        from .oversea import enabled as oversea_enabled
-        if oversea_enabled(source.payload):
-            return _error(409,'oversea_workflow_unavailable','Create a new Oversea Business entry for a separate brokerage record.')
         expected = _integer_version(body.get("rowVersion"))
         if expected is None or expected != source.row_version:
             return _error(409, "version_conflict", "This case changed elsewhere. Reload before creating the renewal.",
@@ -508,8 +522,14 @@ class WorkflowView(NoStoreMixin, APIView):
         except ValueError as exc:
             return _error(403, 'draft_creator_ineligible', str(exc))
         case_uid = uuid.uuid4()
+        ensure_original_collection(source)
         created = self._insert_child(source, case_uid, "renewal", None, payload, actor_info,
                                      payload["policyFrom"] or None, payload["policyTo"] or None)
+        collection = link_renewal(source, created, session_key=request.session.session_key,
+                                  holder_id=actor_info['id'], token=request.headers.get('X-Reference-Lease'))
+        missing_files = record_missing_files(collection)
+        from .reference_leases import initial_case_lease
+        lease = initial_case_lease(request, created, body.get('nextWorkspaceToken'))
         after = {"caseUid": str(case_uid), "renewedFromTwRef": payload["renewedFromTwRef"], "status": "draft",
                  "rowVersion": 1, "payload": payload}
         record_snapshot(entity_type="case", entity_id=case_uid, version=1, reason="renewal_created",
@@ -519,7 +539,8 @@ class WorkflowView(NoStoreMixin, APIView):
                              "sourceRowVersion": source.row_version},
                      after={k: v for k, v in after.items() if k != "rowVersion"}, actor=actor_info,
                      request_id=request_id_from(request), metadata={"workflow": "renewal"})
-        return Response({"ok": True, "case": {**case_view(created, payload), "payload": payload}}, status=201)
+        return Response({"ok": True, "case": {**case_view(created, payload), "payload": payload},
+                         "missingReferenceFiles": missing_files, "workspaceLease": lease}, status=201)
 
     @staticmethod
     def _insert_child(source, case_uid, kind, parent_id, payload, actor_info, effective_date, expiration_date):

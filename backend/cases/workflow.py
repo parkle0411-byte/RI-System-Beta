@@ -137,6 +137,7 @@ def build_endorsement_payload(source_payload, root_tw_ref, existing_count):
     payload["endoText"] = ""
     payload["installmentEnabled"] = False
     payload["performanceInstallments"] = []
+    payload.pop('announcedAt', None)
     from .oversea import enabled as oversea_enabled
     if oversea_enabled(payload):
         payload.pop('announcedAt',None)
@@ -178,6 +179,14 @@ def build_renewal_payload(source_payload, source_tw_ref):
     payload["statementNo"] = ""
     payload["claims"] = []
     payload["reinsurers"] = [{**js_spread(row), "settlementRef": ""} for row in _rows(payload.get("reinsurers"))]
+    from .oversea import enabled as oversea_enabled
+    if oversea_enabled(payload):
+        payload.pop('premiumAdjustment', None)
+        payload.pop('announcedAt', None)
+        payload['twRef'] = ''
+        payload['installmentEnabled'], payload['performanceInstallments'] = False, []
+        payload['receiptPaymentDate'], payload['performanceMonth'] = '', ''
+        payload['reinsurers'] = [{**row, 'brokerageAmount': None} for row in payload['reinsurers']]
     from .cgl_information import inherit_aggregate
     inherit_aggregate(payload)
     return payload

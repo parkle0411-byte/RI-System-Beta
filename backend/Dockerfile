@@ -28,6 +28,7 @@ RUN echo build-only > /tmp/build_secret \
 
 RUN useradd --create-home --uid 10001 appuser \
     && chown -R appuser:appuser /app \
+    && chmod -R a+rX /app \
     && mkdir -p /data/documents \
     && chown 1001:1001 /data/documents \
     && chmod 750 /data/documents

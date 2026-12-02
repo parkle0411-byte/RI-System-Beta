@@ -60,8 +60,8 @@ def endorsement(premium=-1000,re_premium=-800,installments=False,zero_fee=False)
     if zero_fee:payload['reinsurers'][0]['riCommPct']=10
     if installments:
         payload.update(installmentEnabled=True,performanceInstallments=[
-            {'id':'refund-i1','performanceMonth':'2037-05','paymentBaseDate':'2037-05-10','premium':-250},
-            {'id':'refund-i2','performanceMonth':'2037-06','paymentBaseDate':'2037-06-10','premium':-750}])
+            {'id':'refund-i1','performanceMonth':'2037-05','paymentBaseDate':'2037-05-10','premium':-250,'ratio':25},
+            {'id':'refund-i2','performanceMonth':'2037-06','paymentBaseDate':'2037-06-10','premium':-750,'ratio':75}])
     return child,payload
 child,payload=endorsement()
 wrong=copy.deepcopy(payload);wrong['originalPremium']='NaN'
@@ -88,7 +88,8 @@ bad=copy.deepcopy(split_payload);bad['performanceInstallments'][0]['premium']=25
 r=call('put','/api/cases',{'caseUid':str(split.case_uid),'rowVersion':split.row_version,'case':bad})
 check('refund installment signs must agree with total premium',r.status_code==400)
 r=call('put','/api/cases',{'caseUid':str(split.case_uid),'rowVersion':split.row_version,'case':split_payload})
-check('refund endorsement cannot use installments',r.status_code==400)
+check('refund endorsement can save installments',r.status_code==200)
+split.refresh_from_db()
 split_payload.update(installmentEnabled=False,performanceInstallments=[])
 split=save_and_announce(split,split_payload)
 def close_month(month):
@@ -191,8 +192,8 @@ ms=build_payment_schedule(multi)['items']
 check('refund schedule aggregates cedant and separates each RI recovery',[i['amount'] for i in ms]==[-890,-451,-249])
 # 2026-10-20 逐步取位：TWD 保費只准整數、每步取整；為保留「分期兩位小數尾差」測試意旨，此情境改用 USD（每步保留兩位小數）
 rounding=copy.deepcopy(child.payload);rounding.update(currency='USD',originalPremium=-1000.01,paymentEntries=[],installmentEnabled=True,
-    performanceInstallments=[{'id':'round1','premium':-333.33,'performanceMonth':'2037-05','paymentBaseDate':'2037-05-10'},
-                             {'id':'round2','premium':-666.68,'performanceMonth':'2037-06','paymentBaseDate':'2037-06-10'}])
+    performanceInstallments=[{'id':'round1','ratio':33.33266667,'performanceMonth':'2037-05','paymentBaseDate':'2037-05-10'},
+                             {'id':'round2','ratio':66.66733333,'performanceMonth':'2037-06','paymentBaseDate':'2037-06-10'}])
 rounding['reinsurers'][0]['premium']=-800.01
 rs=build_payment_schedule(rounding)['items']
 check('unequal refund installments preserve rounded cedant total',rs[0]['amount']==-296.66 and rs[2]['amount']==-593.35)

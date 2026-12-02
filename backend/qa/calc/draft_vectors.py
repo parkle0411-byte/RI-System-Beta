@@ -199,7 +199,7 @@ def draft_input():
     maybe(d, "endoText", gen_text(5000))
     maybe(d, "type", R.choice(["Property Facultative Reinsurance", "Marine Excess of Loss Facultative Reinsurance", "Something", "Facultative Reinsurance", " Property  Reinsurance Treaty ", "", None, MISSING, gen_text(200), "X" * 250 + "Facultative Reinsurance"]))
     maybe(d, "typePrefix", R.choice([gen_text(120), "", MISSING, "Property", "Marine "]))
-    for key, n in (("originalInsured", 240), ("originalInsuredCn", 240), ("reinsured", 240), ("classOfBusiness", 160), ("classCode", 80)):
+    for key, n in (("originalInsured", 5000), ("originalInsuredCn", 240), ("reinsured", 240), ("classOfBusiness", 160), ("classCode", 80)):
         maybe(d, key, gen_text(n))
     maybe(d, "situations", gen_rows(situation, 50))
     maybe(d, "reinsuranceStructure", R.choice(["QS", "qs", "XOL", "FACULTATIVE", "Facultative", "", None, MISSING, "bad", "ｑｓ", "QS" + "x" * 30, 5]))

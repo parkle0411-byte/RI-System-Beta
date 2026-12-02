@@ -115,10 +115,14 @@ class DraftRecycleBinView(NoStoreMixin, APIView):
             case = Case.objects.select_for_update().filter(case_uid=parsed).first() if parsed else None
             if case is None:
                 return _error(404, "case_not_found", "Case was not found.")
-            if case.status != "draft":
-                return _error(409, "draft_required", "Only Draft cases can be moved to the recycle bin.")
+            # Repeating a completed recycle is a read-only error. Its workspace
+            # lease was released when the case left the active workspace.
             if case.recycled_at:
                 return _error(409, "already_recycled", "This Draft is already in the recycle bin.")
+            from .reference_leases import enforce_case_lease
+            enforce_case_lease(request, case)
+            if case.status != "draft":
+                return _error(409, "draft_required", "Only Draft cases can be moved to the recycle bin.")
             if case.row_version != expected:
                 return _error(409, "version_conflict", "This Draft changed. Refresh before recycling it.",
                               currentRowVersion=case.row_version)

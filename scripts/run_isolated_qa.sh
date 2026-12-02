@@ -67,7 +67,14 @@ for name in "${SUITES[@]}"; do
   envs=(); [ "$name" = auth_permissions ] && envs=(-e RI_LOGIN_THROTTLE=10/min)   # 這組要驗證預設的登入限流
   # Preserve all test output: a failing check may itself contain the word
   # "warning", and filtering that line would incorrectly report a pass.
-  out=$(docker exec -i "${envs[@]}" ri-isoqa-backend python manage.py shell < "$f" 2>&1)
+  if [ "$name" = reference_documents ]; then
+    out=$(docker exec -i "${envs[@]}" ri-isoqa-backend python manage.py shell < "$f" 2>&1)
+  else
+    # Existing suites exercise business operations; acquire and release leases
+    # through the real API just as a workspace page now must. The dedicated
+    # reference_documents suite runs without this adapter to test enforcement.
+    out=$({ printf 'from qa.workspace_client import install\ninstall()\n'; cat "$f"; } | docker exec -i "${envs[@]}" ri-isoqa-backend python manage.py shell 2>&1)
+  fi
   test_status=$?
   [ -n "${QA_BACKEND_IMAGE:-}" ] && rm -f "$f"
   line=$(grep -E "passed" <<<"$out" | head -1)

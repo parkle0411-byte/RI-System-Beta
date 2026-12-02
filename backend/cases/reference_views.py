@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 
 from audit.services import record_audit, record_snapshot, request_id_from
 from coordination.services import PRODUCTION_SOURCES, serialized
-from ri_system.authz import NoStoreMixin, RIPermission, actor_from
+from ri_system.authz import NoStoreMixin, RIPermission, actor_from, has_permission
 from .calc.accounting import reconciliation_ref_for
 from .calc.jsnum import js_len, js_trim
 from .manual_reference import manual_tw_ref_fields
@@ -57,6 +57,7 @@ def _text(value):
 class ReconciliationReferencesView(NoStoreMixin, APIView):
     permission_classes = [RIPermission]
     permission_map = {'GET': 'cases.write', 'POST': 'cases.write'}
+    requires_case_lease = True
 
     @staticmethod
     def _case(request, uid, lock=False):
@@ -91,6 +92,9 @@ class ReconciliationReferencesView(NoStoreMixin, APIView):
                 case, error = self._case(request, body.get('caseUid'), lock=True)
                 if error is not None:
                     return error
+                if self.requires_case_lease:
+                    from .reference_leases import enforce_case_lease
+                    enforce_case_lease(request, case)
                 if case.row_version != version:
                     return _error(409, 'version_conflict', 'This case changed. Reopen the reference editor before saving.')
                 before = _references(case)
@@ -132,3 +136,18 @@ class ReconciliationReferencesView(NoStoreMixin, APIView):
                 return Response({'ok': True, 'changed': True, 'case': after})
         except IntegrityError:
             return _error(409, 'reference_conflict', 'This case changed. Reopen the reference editor before saving.')
+
+
+class AccountingReconciliationReferencesView(ReconciliationReferencesView):
+    """Accounting has independent operations, including reference editing."""
+    requires_case_lease = False
+
+    def get(self, request):
+        if not has_permission(request.ri_principal, 'accounting.read'):
+            return _error(403, 'PERMISSION_DENIED', 'Accounting access is required.')
+        return super().get(request)
+
+    def post(self, request):
+        if not has_permission(request.ri_principal, 'accounting.read'):
+            return _error(403, 'PERMISSION_DENIED', 'Accounting access is required.')
+        return super().post(request)

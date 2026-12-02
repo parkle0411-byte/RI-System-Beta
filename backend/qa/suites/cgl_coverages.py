@@ -28,7 +28,7 @@ def ready():
         typePrefix='Commercial General Liability', originalInsured='QA Insured', reinsured='QA Cedant',
         policyFrom='2026-01-01', policyTo='2027-01-01', situations=[dict(address='QA Road', postcode='100')],
         interest='Liability under original policy', limitOfLiability=1000000, deductibles='As original',
-        originalConditions='As original', reinsuredRetention='Advice waived', originalPremium=1000,
+        originalExclusions='As original', originalConditions='As original', reinsuredRetention='Advice waived', originalPremium=1000,
         paymentTermsDays=90, lossAdvisedDate='2026-01-01', lossRecordYears=5,
         reinsurers=[dict(name='QA General Re', sharePct=100, premium=1000, riCommPct=10, taxPct=0, paymentTermsDays=90)],
         coverages=[COVERAGES[0]], coveragesOther='', selfInsuredRetention='',
@@ -56,6 +56,9 @@ try:
         response = call('post', '/api/auth/login', dict(username=user.username, password='CGL-QA-only-9!'))
         assert response.status_code == 200, response.content
         base = ready(); base.update(ownerPersonnelId=person.pk, aePersonnelId=person.pk, ae=person.name)
+        from cases.cgl_xol import defaults
+        xol=defaults();xol['underlyingAmount']=500000;xol['retentions']['Deductible']['amount']=10000
+        base.update(cglXol=xol, expressWarranties='None', conditionsPrecedent='None', subjectivities='None')
         for structure in ['QS', 'XOL']:
             p = {**base, 'reinsuranceStructure': structure, 'underlyingLimits': 'USD500,000'}
             value = normalize_draft(p)['value']
@@ -74,9 +77,10 @@ try:
         for blank in ['', ' \n\t ', '\ufeff']:
             check('Other requires nonblank text ' + repr(blank), risk_details_issues({**base, 'coverages': ['Other'], 'coveragesOther': blank})[0]['field'] == 'coveragesOther')
         for scope, patch in [('Property', dict(classOfBusiness='Property')), 
-                ('Facility', dict(reinsurers=[dict(name='QA (Facility)')])), ('PWS XOL', dict(reinsuranceStructure='XOL',reinsurers=[dict(name='QA', foreignBroker='PWS')])),
+                ('Facility', dict(reinsurers=[dict(name='QA (Facility)')])),
                 ('Swiss', dict(reinsurers=[dict(name='Swiss Re Asia Pte. Ltd.')]))]:
             check(scope + ' has no new requirements', not risk_details_issues({**base, **patch, 'coverages': []}))
+        check('PWS XOL requires coverage',bool(risk_details_issues({**base,'reinsuranceStructure':'XOL','reinsurers':[dict(name='QA',foreignBroker='PWS')],'coverages':[]})))
         from cases.draft_input import normalize as draft_normalize
         many = {**base, 'coverages': ['Other'], 'coveragesOtherItems': ['  Extra A ', 'Extra B']}
         normal = draft_normalize(many)

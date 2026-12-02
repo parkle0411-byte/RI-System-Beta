@@ -70,9 +70,10 @@ try:
                                          role_code=role, auth_user_id=str(u.pk), account_status='active', is_split_eligible=True,
                                          created_by='qa', updated_by='qa')
             users[role] = (u, p)
-        factory = APIRequestFactory()
+        from qa.workspace_factory import WorkspaceFactory
+        factory = APIRequestFactory(); workspace = WorkspaceFactory(factory)
         def api(view, method, body, role='sales'):
-            req = getattr(factory, method)('/', body, format='json'); force_authenticate(req, user=users[role][0]); return view.as_view()(req)
+            return workspace.call(view, method, body, users[role][1], users[role][0])
         payload = ns['ready'](users['sales'][1]); payload.update(policyFrom='2050-10-01', policyTo='2051-10-01', originalInsuredCn='合成起始月')
         r = api(CasesView, 'post', dict(case=payload, incompleteDraft=True)); check('save draft', r.status_code == 201, r.data)
         c = Case.objects.get(case_uid=r.data['case']['caseUid'])

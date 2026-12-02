@@ -51,7 +51,9 @@ with transaction.atomic():
     audit = AuditLog.objects.filter(action='generate_document').order_by('-id').first()
     check('return premium: Credit Note is allowed for TWD', r.status_code == 204 and audit.after_data.get('kind') == 'credit')
     check('return premium: Debit Note is refused', error(call(endo, 'debit')) == 'endorsement_return_premium')
-    for currency in ('USD', 'EUR', '', None):
+    set_payload(originalPremium=-5842, currency='USD')
+    check('return premium: Credit Note is allowed for USD', call(endo, 'credit').status_code == 204)
+    for currency in ('EUR', '', None):
         set_payload(originalPremium=-5842, currency=currency)
         check(f'return premium in {currency!r}: Credit Note is not available yet', error(call(endo, 'credit')) == 'credit_currency_unsupported')
 

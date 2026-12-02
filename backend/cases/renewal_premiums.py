@@ -65,6 +65,16 @@ def _assign(p, field, value):
 
 
 def build_renewal_basis(root_payload, endorsements, latest_payload):
+    from .oversea import enabled as oversea_enabled
+    if oversea_enabled(root_payload):
+        # Oversea endorsements preserve the original premium and store only
+        # their signed difference in premiumAdjustment. Do not count the
+        # inherited original amount again for each endorsement.
+        original = {**root_payload, 'reinsurers': []}
+        changes = [{**row, 'originalPremium': row.get('premiumAdjustment', 0), 'reinsurers': []} for row in endorsements]
+        latest = {**latest_payload, 'reinsurers': []}
+        # Reuse the ordinary full-period calculation on the normalized input.
+        return build_renewal_basis({**original, 'reinsuranceStructure': 'QS'}, changes, latest)
     sources = [root_payload, *endorsements]
     basis = {'version': 'full-period-average-v1', 'sourceDays': None, 'totals': {},
              'names': [], 'issues': [], 'auto': {}, 'manual': []}

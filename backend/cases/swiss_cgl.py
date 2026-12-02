@@ -7,7 +7,7 @@ SWISS_NAME = 'Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility)'
 def target(payload, name=None):
     if not isinstance(payload, dict):
         return False
-    if str(payload.get('reinsuranceStructure') or '').strip().upper() != 'QS':
+    if str(payload.get('reinsuranceStructure') or '').strip().upper() not in ('QS', 'XOL'):
         return False
     if str(payload.get('classOfBusiness') or '').strip().casefold() != 'commercial general liability':
         return False
@@ -23,12 +23,15 @@ def apply_schedule(payload, items, now):
     for item in items:
         item.update(swissCase=True, swissCgl=True)
         swiss = item['partyType'] == 'reinsurer' and target(payload, (payload.get('reinsurers') or [])[int(item['partyKey'][1:])-1].get('name'))
-        if payload.get('parentTwRef'):
+        if payload.get('parentTwRef') and not payload.get('installmentEnabled'):
             # 2026-11-13: Cedant from the endorsement effective date; Swiss keeps L.
             base = endorsement_base_date(payload) if swiss else endorsement_effective_date(payload)
         else:
             base = item['baseDate']
-        if item['partyType'] == 'cedant' or swiss:
+        xol = str(payload.get('reinsuranceStructure') or '').upper() == 'XOL'
+        names = [r.get('name') for r in payload.get('reinsurers') or [] if isinstance(r, dict) and str(r.get('name') or '').strip()]
+        pure_swiss = bool(names) and all(target(payload, name) for name in names)
+        if swiss or (item['partyType'] == 'cedant' and (not xol or pure_swiss)):
             anchor = month_end_date(base) if swiss else base
             due = add_calendar_days(anchor, 90) if anchor else ''
             reminder = add_calendar_days(due, -10 if swiss else -15) if due else ''

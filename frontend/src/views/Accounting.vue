@@ -16,6 +16,7 @@ import { transactionParty, paymentDirection } from '../alpha/transactionParty'
 import vSyncInputNumberAria from '../directives/syncInputNumberAria'
 import ReconciliationReferences from '../components/ReconciliationReferences.vue'
 import AccountingEntryActions from '../components/AccountingEntryActions.vue'
+const RECEIPT_PAYMENT_AMOUNT = 'Receipt / Payment Amount'
 const tableViewportHeight=ref(Math.max(240,Math.min(720,Math.round(window.innerHeight*.65))))
 const wideScreen=ref(window.innerWidth>760), resize=()=>{wideScreen.value=window.innerWidth>760;tableViewportHeight.value=Math.max(240,Math.min(720,Math.round(window.innerHeight*.65)))};window.addEventListener('resize',resize);onUnmounted(()=>window.removeEventListener('resize',resize))
 // 2026-11-13：預設開在 Unreconciled。2026-11-17 起已結清的舊資料歷史不再下載到瀏覽器，只在伺服器分頁的三個分頁出現。
@@ -32,6 +33,7 @@ const filters=reactive({reference:'',insured:'',cedant:'',reinsurer:'',currency:
 const page=ref(1), pageSize=ref(100)
 const entryActions=ref(null),referenceEditor=ref(null),historyRow=ref(null),activeBatch=ref(null),reviewVisible=ref(false),reviewTargets=ref([]),paymentVisible=ref(false),termsVisible=ref(false),termsTarget=ref(null)
 const review=reactive({date:today(),reference:'',note:''}),payment=reactive({date:today(),reference:'',note:'',replacement:'',submissionId:'',allocations:[]}),terms=reactive({days:null,reason:''})
+const excelDownloading = ref(false)
 function today(){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
 const money=(v,c)=>formatMoney(v,c), cents=v=>Math.round(Number(v||0)*100), label=s=>({open:'Open',partial:'Open',settled:'Settled',pending_confirmation:'Open',not_tracked:'Not tracked'})[s]||s
 const statusLabel=r=>r.reversed?'Reversed':r.isReversalEntry?'Reversal entry':label(r.settlement)
@@ -42,7 +44,7 @@ const canSelect=computed(()=>canEdit.value&&['unreconciled','reconciled'].includ
 // 第一次載入時伺服器還沒回覆權限：先依登入者權限把勾選欄與批次按鈕（停用）排好，載入完表格才不會移位（2026-11-26 骨架條對齊）
 const selectShell=computed(()=>canSelect.value||loading.value&&(can('accounting.write')&&['unreconciled','reconciled'].includes(tab.value)||can('accounting.review.facility_accounts')&&tab.value==='unreconciled'))
 const canReviewRow=r=>canEdit.value||canReviewFacility.value&&r.facilityReviewable===true
-const canCancelReview=r=>canEdit.value||canReviewFacility.value&&!!r.reviewedBy&&r.reviewedBy===myPersonnelId.value
+const canCancelReview=r=>!!r.reviewBatchId&&(canEdit.value||canReviewFacility.value&&!!r.reviewedBy&&r.reviewedBy===myPersonnelId.value)
 const accountTitle=computed(()=>({all:'Transactions',unreconciled:'Unreconciled Transactions',reconciled:'Reconciled Transactions',settled:'Settled Transactions',brokerage:'Brokerage'})[tab.value])
 const group=partyKey
 const compatible=r=>!selected.value.length||group(selected.value[0])===group(r)
@@ -114,16 +116,64 @@ watch(pageQuery,query=>{clearTimeout(pageTimer);if(query)pageTimer=setTimeout(lo
 function findRow(list,row){return list.find(r=>r.caseUid===row.caseUid&&r.txNo===row.txNo&&!!r.scheduleOnly===!!row.scheduleOnly&&(!r.scheduleOnly||r.key===row.key))}
 function resolveHistoryRow(){if(!historyRow.value)return;historyRow.value=findRow(rows.value,historyRow.value)||findRow(serverPage.value.rows||[],historyRow.value)||(historyRow.value.legacyHistorical?historyRow.value:null)}
 function apply(b){rows.value=accountingRows(b);batches.value=b.cashBatches||[];reviewBatches.value=b.reviewBatches||[];currencies.value=b.currencies||[];canEdit.value=!!b.scope?.canEdit;canReviewFacility.value=!canEdit.value&&!!b.scope?.canReviewFacilityAccounts;myPersonnelId.value=b.scope?.personnelId||'';warnings.value=(b.warnings||[]).filter(w=>w.dataError);caseHistories.value=b.caseHistories||{};selected.value=[];resolveHistoryRow();if(activeBatch.value)activeBatch.value=batches.value.find(x=>x.batchId===activeBatch.value.batchId)||null;refreshPaymentRows()}
-async function post(body){const r=await apiFetch('/api/accounting',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const b=await r.json();if(!r.ok){const e=new Error(b.message||b.error);e.status=r.status;throw e}return b}
+async function post(body){const r=await apiFetch('/api/accounting',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const b=await r.json();if(!r.ok){const e=new Error(b.message||b.error);e.status=r.status;e.blockedTransactions=b.blockedTransactions;throw e}return b}
 async function write(body,done){saving.value=true;try{const result=await post(body);done?.(result);ElMessage.success('Accounting updated');await load()}catch(e){reportWriteError(e,()=>load());await load()}finally{saving.value=false}}
 function members(targets){return targets.map(r=>({caseUid:r.caseUid,txNo:r.txNo,rowVersion:r.caseRowVersion}))}
 function openReview(targets){reviewTargets.value=[...targets];Object.assign(review,{date:today(),reference:'',note:''});reviewVisible.value=true}
 async function saveReview(){if(!review.date||!reviewTargets.value.length)return ElMessage.warning('Enter a review date and select at least one transaction.');await write({action:'review_accounts',date:review.date,reference:review.reference,note:review.note,members:members(reviewTargets.value)},()=>reviewVisible.value=false)}
-// 2026-11-19：取消時可選只取消這一筆或整批；Reinsurance Staff 的整批＝本人在這個對象審過的全部
-const cancelForm=reactive({visible:false,row:null,batch:null,scope:'account',reason:''})
-const cancelBatchMembers=computed(()=>{const b=cancelForm.batch;if(!b)return [];return canEdit.value?b.members:b.members.filter(m=>m.reviewedBy===myPersonnelId.value)})
-function cancelReview(row){const batch=reviewBatches.value.find(b=>b.id===row.reviewBatchId);if(!batch)return;Object.assign(cancelForm,{visible:true,row,batch,scope:'account',reason:''})}
-async function saveCancelReview(){const {row,batch,scope}=cancelForm,reason=cancelForm.reason.trim();if(!reason)return ElMessage.warning('A reason is required.');const chosen=scope==='account'?[{caseUid:row.caseUid,txNo:row.txNo,rowVersion:row.caseRowVersion}]:cancelBatchMembers.value.map(({caseUid,txNo,rowVersion})=>({caseUid,txNo,rowVersion}));await write({action:'cancel_review_batch',reviewBatchId:batch.id,scope,members:chosen,reason},()=>cancelForm.visible=false)}
+async function downloadExcel(includePayment) {
+ if (saving.value || excelDownloading.value) return
+ const transactions = includePayment
+  ? payment.allocations.map(({ row, cashAmount }) => ({ row, cashAmount }))
+  : reviewTargets.value.map(row => ({ row }))
+ if (!transactions.length) return
+
+ const dialog = includePayment ? 'Record_Selected' : 'Mark_Reviewed'
+ const filename = `Reconciliation_${dialog}_${today()}.xlsx`
+ excelDownloading.value = true
+ try {
+  const { downloadReconciliationExcel } = await import('./accountingReconciliationExcel')
+  await downloadReconciliationExcel(transactions, filename, { includePayment })
+ } catch {
+  ElMessage.error('Could not download the Excel file. Please try again.')
+ } finally {
+  excelDownloading.value = false
+ }
+}
+const cancelForm=reactive({visible:false,row:null,batch:null,scope:'account',reason:'',error:null})
+const cancelBatchMembers=computed(()=>cancelForm.batch?.members || [])
+watch(()=>cancelForm.scope,()=>{cancelForm.error=null})
+
+function cancelReview(row){
+ const batch=reviewBatches.value.find(b=>b.id===row.reviewBatchId&&b.status==='active')
+ if(!batch) return ElMessage.warning('This review batch could not be found. Refresh Accounting and try again.')
+ Object.assign(cancelForm,{visible:true,row,batch,scope:'account',reason:'',error:null})
+}
+
+async function saveCancelReview(){
+ if(saving.value) return
+ const {row,batch,scope}=cancelForm
+ const reason=cancelForm.reason.trim()
+ if(!reason) return ElMessage.warning('A reason is required.')
+ const chosen=scope==='account'
+  ? members([row])
+  : cancelBatchMembers.value.map(({caseUid,txNo,rowVersion})=>({caseUid,txNo,rowVersion}))
+ cancelForm.error=null
+ saving.value=true
+ try{
+  await post({action:'cancel_review_batch',reviewBatchId:batch.id,scope,members:chosen,reason})
+  cancelForm.visible=false
+  ElMessage.success('Accounting updated')
+  await load()
+ }catch(error){
+  cancelForm.error={
+   message:error.message||'The review could not be cancelled.',
+   transactions:Array.isArray(error.blockedTransactions)?error.blockedTransactions:[],
+  }
+ }finally{
+  saving.value=false
+ }
+}
 function openPayment(targets,replacement=''){
  if(!targets.length)return
  Object.assign(payment,{date:today(),reference:'',note:'',replacement,submissionId:cashUuid(),
@@ -144,7 +194,7 @@ async function savePayment(){
   for(const allocation of targets){
    const item=byId.get(allocation.itemId)
    if(item?.status==='recorded')Object.assign(allocation,{status:'recorded',error:'',batchId:item.batchId,savedDate:item.paymentDate,savedReference:item.reference,cashAmount:item.cashAmount})
-   else Object.assign(allocation,{status:'failed',error:item?.message||'This transaction could not be recorded.'})
+   else Object.assign(allocation,{status:'failed',error:item?.message?.replace('Cash Amount', RECEIPT_PAYMENT_AMOUNT)||'This transaction could not be recorded.'})
   }
   if(result.failed)ElMessage.warning(result.succeeded+' transactions recorded; '+result.failed+' failed. Correct and retry failed transactions only.')
   else ElMessage.success(result.succeeded+' transactions recorded.')
@@ -193,7 +243,7 @@ onMounted(()=>{const saved=recall();if(saved){apply(saved.body);canEdit.value=fa
   </div>
  </section>
  <section class="table-card" v-skeleton="{ on: loading||serverTab&&serverLoading, kind: 'table', rows: 8, rowH: 110 }" data-testid="accounting-list">
-  <div class="section-heading"><div><h2>{{ accountTitle }} (<span data-sk>{{ listCount }}</span>)</h2><p>{{ isBrokerage?'Retained brokerage settles after premium receipts and payments complete. Oversea cash transactions appear here once fully settled.':tab==='all'?'All premium, claim and Oversea cash transactions, including open and fully settled transactions.':tab==='settled'?'Fully settled T1 and T2 transactions. Open a transaction history to inspect its registrations.':tab==='unreconciled'?'Finance checks the transaction; counterparty confirmation is not required.':'Transactions for the same counterparty share one review batch across currencies. Receipts and payments are recorded separately.' }}</p></div>
+  <div class="section-heading"><div><h2>{{ accountTitle }} (<span data-sk>{{ listCount }}</span>)</h2><p>{{ isBrokerage?'Retained brokerage settles after premium receipts and payments complete. Oversea cash transactions appear here once fully settled.':tab==='all'?'All premium, claim and Oversea cash transactions, including open and fully settled transactions.':tab==='settled'?'Fully settled T1 and T2 transactions. Open a transaction history to inspect its registrations.':tab==='unreconciled'?'Finance checks the transaction; counterparty confirmation is not required.':'Each Mark reviewed submission forms one batch, including all currencies submitted together.' }}</p></div>
    <div v-if="selectShell" class="selection-actions"><el-button :disabled="!selectionAvailable" @click="selectAll">Select all</el-button><el-button :disabled="!selected.length" @click="selected=[]">Deselect all</el-button><el-button class="primary-button" :disabled="!selected.length" @click="tab==='unreconciled'?openReview(selected):openPayment(selected)">{{ tab==='unreconciled'?'Mark reviewed':'Record selected' }} ({{ selected.length }})</el-button></div>
   </div>
   <p v-if="selectShell" class="selection-hint">Select all includes matching selectable transactions across currencies and pages{{selectedGroup?' · '+selectedGroup:''}}. When several counterparties match, select one transaction first or narrow the filters.</p>
@@ -233,27 +283,33 @@ onMounted(()=>{const saved=recall();if(saved){apply(saved.body);canEdit.value=fa
   <div v-if="serverTab&&serverPage.total>SERVER_PAGE_SIZE" class="table-pagination" data-testid="accounting-server-pagination"><el-pagination v-model:current-page="page" :page-size="SERVER_PAGE_SIZE" :total="serverPage.total" layout="total, slot, prev, pager, next" background><span class="page-size-note">· {{ SERVER_PAGE_SIZE }} rows per page</span></el-pagination></div>
   <div v-if="!serverTab&&filtered.length>50" class="table-pagination"><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[50,100,200,500]" :total="filtered.length" layout="total, sizes, prev, pager, next" background/></div>
  </section>
- <ReconciliationReferences ref="referenceEditor" @saved="load" @refresh="load"/>
+ <ReconciliationReferences ref="referenceEditor" endpoint="/api/accounting-reconciliation-references" @saved="load" @refresh="load"/>
  <AccountingEntryActions ref="entryActions" :rows="swissRows" :can-edit="canEdit" @refresh="load"/>
  <el-dialog class="accounting-modal" v-model="reviewVisible" title="Finance transaction review" width="min(850px,94vw)" :close-on-click-modal="false">
   <p>Finance has checked these transactions. Counterparty confirmation and receipt/payment are not required.</p>
   <el-form label-position="top"><div class="form-grid cols-2"><el-form-item label="Review date" required><el-date-picker v-model="review.date" type="date" value-format="YYYY-MM-DD"/></el-form-item><el-form-item label="Review reference"><el-input v-model="review.reference" maxlength="200"/></el-form-item></div><el-form-item label="Explanation"><el-input v-model="review.note" type="textarea" maxlength="1000"/></el-form-item></el-form><p>Review reference and explanation are optional.</p>
   <el-table :data="reviewTargets" max-height="420" data-testid="review-accounts"><el-table-column label="Transaction" min-width="260"><template #default="{row}">{{rowTitle(row)}}<small v-if="!isT3(row)">SoA: {{soa(row)}}</small><small>{{displayTwRef(row)}} · {{row.accountDisplayDate||'—'}}</small></template></el-table-column><el-table-column prop="originalInsured" label="Insured (EN)" min-width="180"/><el-table-column prop="originalInsuredCn" label="Insured (CN)" min-width="180"/><el-table-column label="Amount" align="right"><template #default="{row}">{{row.currency}} {{money(row.amount,row.currency)}}</template></el-table-column><el-table-column label="Action" width="100" fixed="right"><template #default="{row}"><el-button text type="danger" @click="removeReview(row)">Remove</el-button></template></el-table-column></el-table>
   <el-table :data="reviewTotals" data-testid="review-currency-totals"><el-table-column prop="currency" label="Currency"/><el-table-column label="Receivable amount" align="right"><template #default="{row}">{{row.currency}} {{money(row.receivable,row.currency)}}</template></el-table-column><el-table-column label="Payable amount" align="right"><template #default="{row}">{{row.currency}} {{money(row.payable,row.currency)}}</template></el-table-column></el-table>
-  <template #footer><el-button @click="reviewVisible=false">Cancel</el-button><el-button type="primary" :loading="saving" :disabled="!reviewTargets.length" @click="saveReview">Mark reviewed</el-button></template>
+  <template #footer><el-button @click="reviewVisible=false">Cancel</el-button><el-button :loading="excelDownloading" :disabled="!reviewTargets.length || saving" @click="downloadExcel(false)">Download Excel</el-button><el-button type="primary" :loading="saving" :disabled="!reviewTargets.length" @click="saveReview">Mark reviewed</el-button></template>
  </el-dialog>
- <el-dialog class="accounting-modal" v-model="cancelForm.visible" title="Cancel review" width="min(620px,94vw)" :close-on-click-modal="false" data-testid="cancel-review-dialog">
-  <el-radio-group v-model="cancelForm.scope" style="display:flex;flex-direction:column;align-items:flex-start;gap:10px">
+ <el-dialog class="accounting-modal" v-model="cancelForm.visible" title="Cancel review" width="min(620px,94vw)" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" data-testid="cancel-review-dialog">
+  <el-radio-group v-model="cancelForm.scope" :disabled="saving" style="display:flex;flex-direction:column;align-items:flex-start;gap:10px">
    <el-radio value="account" data-testid="cancel-review-account">Cancel this transaction only<small style="display:block;color:var(--muted)">{{ transactionNumber(cancelForm.row?.txNo) }} returns to Unreconciled Transactions; the other reviewed transactions stay reviewed.</small></el-radio>
-   <el-radio value="batch" data-testid="cancel-review-batch">{{ canEdit ? 'Cancel the whole review batch' : 'Cancel all my reviews for this counterparty' }} ({{ cancelBatchMembers.length }} transactions)<small style="display:block;color:var(--muted)">{{ canEdit ? 'Every transaction in this counterparty batch returns to Unreconciled Transactions.' : 'Transactions reviewed by Finance or other colleagues stay reviewed.' }}</small></el-radio>
+   <el-radio value="batch" data-testid="cancel-review-batch">Cancel the whole review batch ({{ cancelBatchMembers.length }} {{ cancelBatchMembers.length===1?'transaction':'transactions' }})<small style="display:block;color:var(--muted)">All remaining transactions from the same Mark reviewed submission return to Unreconciled Transactions.</small></el-radio>
   </el-radio-group>
-  <el-form label-position="top" style="margin-top:14px"><el-form-item label="Reason" required><el-input v-model="cancelForm.reason" type="textarea" :autosize="{minRows:2}" maxlength="1000" data-testid="cancel-review-reason"/></el-form-item></el-form>
+  <el-form label-position="top" style="margin-top:14px"><el-form-item label="Reason" required><el-input v-model="cancelForm.reason" type="textarea" :disabled="saving" :autosize="{minRows:2}" maxlength="1000" data-testid="cancel-review-reason"/></el-form-item></el-form>
   <p style="color:var(--muted);font-size:12px">Active receipt/payment and offset registrations must be reversed first.</p>
-  <template #footer><el-button @click="cancelForm.visible=false">Close</el-button><el-button type="danger" :loading="saving" @click="saveCancelReview">Cancel review</el-button></template>
+  <el-alert v-if="cancelForm.error" type="error" :closable="false" show-icon title="Review could not be cancelled" data-testid="cancel-review-error">
+   <div>{{ cancelForm.error.message }}</div>
+   <ul v-if="cancelForm.error.transactions.length" class="review-blocking-transactions">
+    <li v-for="tx in cancelForm.error.transactions" :key="tx">{{ transactionNumber(tx) }}</li>
+   </ul>
+  </el-alert>
+  <template #footer><el-button :disabled="saving" @click="cancelForm.visible=false">Close</el-button><el-button type="danger" :loading="saving" @click="saveCancelReview">Cancel review</el-button></template>
  </el-dialog>
  <el-dialog class="accounting-modal" v-model="paymentVisible" title="Record receipts / payments" width="min(1150px,96vw)" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
   <p v-if="payment.allocations.length">{{transactionParty(payment.allocations[0].row)}}</p>
-  <p>Adjust each Cash Amount. Receipts and payments are registered separately for each currency. Failed transactions stay here for correction; completed transactions are not submitted again.</p>
+  <p>Adjust each {{ RECEIPT_PAYMENT_AMOUNT }}. Receipts and payments are registered separately for each currency. Failed transactions stay here for correction; completed transactions are not submitted again.</p>
   <el-form label-position="top"><div class="form-grid cols-3">
    <el-form-item label="Receipt / payment date" required><el-date-picker v-model="payment.date" :disabled="saving" type="date" value-format="YYYY-MM-DD"/></el-form-item>
    <el-form-item label="Accounting Dept. Ref." required><el-input v-model="payment.reference" :disabled="saving" maxlength="200"/></el-form-item>
@@ -265,9 +321,9 @@ onMounted(()=>{const saved=recall();if(saved){apply(saved.body);canEdit.value=fa
    <el-table-column prop="row.originalInsured" label="Insured (EN)" min-width="120"/><el-table-column prop="row.originalInsuredCn" label="Insured (CN)" min-width="120"/>
    <el-table-column label="Direction" width="90"><template #default="{row}">{{paymentDirection(row.row)}}</template></el-table-column>
    <el-table-column label="Outstanding" class-name="payment-outstanding" width="130"><template #default="{row}">{{row.row.currency}} {{money(Math.abs(row.row.outstanding),row.row.currency)}}</template></el-table-column>
-   <el-table-column label="Cash Amount" width="140"><template #default="{row}">
+   <el-table-column :label="RECEIPT_PAYMENT_AMOUNT" width="140"><template #default="{row}">
     <strong v-if="row.status==='recorded'">{{row.row.currency}} {{money(row.cashAmount,row.row.currency)}}</strong>
-    <div v-else class="cash-input"><span>{{row.row.currency}}</span><el-input-number v-model="row.cashAmount" :disabled="saving" v-sync-input-number-aria :min="0" :precision="2" :controls="false" :formatter="value => row.row.currency === 'TWD' ? formatMoneyInput(value).replace(/\.00$/, '') : formatMoneyInput(value)" :parser="parseMoneyInput" :aria-label="'Cash Amount '+rowTitle(row.row)"/></div>
+    <div v-else class="cash-input"><span>{{row.row.currency}}</span><el-input-number v-model="row.cashAmount" :disabled="saving" v-sync-input-number-aria :min="0" :precision="2" :controls="false" :formatter="value => row.row.currency === 'TWD' ? formatMoneyInput(value).replace(/\.00$/, '') : formatMoneyInput(value)" :parser="parseMoneyInput" :aria-label="RECEIPT_PAYMENT_AMOUNT+' '+rowTitle(row.row)"/></div>
    </template></el-table-column>
    <el-table-column label="Result" min-width="145"><template #default="{row}"><el-tag :type="row.status==='recorded'?'success':row.status==='failed'?'danger':'info'">{{row.status==='recorded'?'Recorded':row.status==='failed'?'Failed':'Pending'}}</el-tag><small v-if="row.error" class="cash-overdue">{{row.error}}</small><template v-if="row.status==='recorded'"><small>{{row.savedDate}} · {{row.savedReference}}</small><el-button text type="primary" @click="showBatch(row.batchId)">View registration</el-button></template></template></el-table-column>
    <el-table-column label="Action" width="70" fixed="right"><template #default="{row}"><el-button :disabled="saving||row.status==='recorded'" text type="danger" @click="removeAllocation(row)">Remove</el-button></template></el-table-column>
@@ -281,7 +337,7 @@ onMounted(()=>{const saved=recall();if(saved){apply(saved.body);canEdit.value=fa
    </el-table></template>
   </template>
   <p v-if="payment.replacement">Replacement of registration {{payment.replacement}}</p>
-  <template #footer><el-button :disabled="saving" @click="paymentVisible=false">{{recordedPayments.length?'Close':'Cancel'}}</el-button><el-button type="primary" :loading="saving" :disabled="!pendingPayments.length" @click="savePayment">{{payment.allocations.some(a=>a.status==='failed')?'Retry failed transactions':'Record registrations'}}</el-button></template>
+  <template #footer><el-button :disabled="saving" @click="paymentVisible=false">{{recordedPayments.length?'Close':'Cancel'}}</el-button><el-button :loading="excelDownloading" :disabled="!payment.allocations.length || saving" @click="downloadExcel(true)">Download Excel</el-button><el-button type="primary" :loading="saving" :disabled="!pendingPayments.length" @click="savePayment">{{payment.allocations.some(a=>a.status==='failed')?'Retry failed transactions':'Record registrations'}}</el-button></template>
  </el-dialog>
  <el-dialog :model-value="!!activeBatch" title="Receipt / payment registration details" width="min(1100px,96vw)" @close="activeBatch=null">
   <template v-if="activeBatch"><p>{{activeBatch.paymentDate}} · {{activeBatch.partyName}} · {{activeBatch.currency}} · {{activeBatch.status}}</p><p>Accounting Dept. Ref.: {{activeBatch.reference||'—'}} · {{activeBatch.note}}</p><p>Receivable settled: {{activeBatch.currency}} {{money(activeBatch.receivableSettled,activeBatch.currency)}} · Payable settled: {{activeBatch.currency}} {{money(activeBatch.payableSettled,activeBatch.currency)}} · {{activeBatch.pureOffset?'Pure offset':activeBatch.netCash<0?'Net paid':'Net received'}}: {{activeBatch.currency}} {{money(Math.abs(activeBatch.netCash),activeBatch.currency)}}</p>
@@ -303,6 +359,7 @@ onMounted(()=>{const saved=recall();if(saved){apply(saved.body);canEdit.value=fa
 </div>
 </template>
 <style scoped>
+.review-blocking-transactions{max-height:10rem;overflow:auto;margin:6px 0 0;padding-left:20px}
 .compact-payment-table :deep(.cell){padding-left:6px;padding-right:6px;white-space:normal;overflow-wrap:anywhere;word-break:normal}
 .compact-payment-table :deep(.payment-outstanding .cell){white-space:nowrap}
 .compact-payment-table :deep(.el-table__cell){padding-top:7px;padding-bottom:7px}

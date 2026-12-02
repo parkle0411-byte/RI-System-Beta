@@ -8,8 +8,9 @@ assert os.environ.get('RI_DISPOSABLE_QA')=='true'
 results=[]
 classes=['Property','Commercial General Liability','Electronic Equipment','Jewelers Block','Marine Cargo','Personal Accident','Products Recall','Stock Throughput','Terrorism','',None]
 def sample(name,klass):
- return ready(typePrefix='Commercial General Liability' if klass=='Commercial General Liability' else 'ZZ Type',classOfBusiness=klass,classCode='PD',manualTwRef='SCOPE-READONLY-TEST',reinsurers=[dict(name=name,sharePct=100,premium=1000,riCommPct=5,taxPct=0,paymentTermsDays=90)])
+ return ready(typePrefix='Commercial General Liability' if klass=='Commercial General Liability' else 'ZZ Type',classOfBusiness=klass,classCode='PD',equipmentCoverage=[dict(name='Equipment',amount=1000000)],manualTwRef='SCOPE-READONLY-TEST',reinsurers=[dict(name=name,sharePct=100,premium=1000,riCommPct=5,taxPct=0,paymentTermsDays=90)])
 for name,label,allowed in RULES:
+ allowed = (*allowed, 'Electronic Equipment') if 'Property' in allowed else allowed
  for klass in classes:
   for variant in (name,'  '+name.upper().replace(' ','  ')+'  '):
    p=sample(variant,klass);before=copy.deepcopy(p);ok=klass in allowed;issues=selection_issues(p)
@@ -29,6 +30,7 @@ try:
   sales=account(person('sales','reinsurance'),'facilityscope')
   def counts():return (Case.objects.count(),EntitySnapshot.objects.count(),AuditLog.objects.count())
   for n,(name,label,allowed) in enumerate(RULES):
+   allowed = (*allowed, 'Electronic Equipment') if 'Property' in allowed else allowed
    for klass in allowed:
     body=sample(name,klass);body['manualTwRef']=f'SCOPE-VALID-{n}-{klass}'
     r=call(sales,'post','/api/cases',{'case':body});check(label+' API accepts '+klass,r.status_code==201,(r.status_code,r.content[:250]))

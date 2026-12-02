@@ -2,6 +2,7 @@
 import re
 from datetime import date
 from .allianz_accounting import objects
+from .claim_security import property_claim_reinsurer
 
 NAME = 'QBE Hongkong & Shanghai Insurance Limited (Facility)'
 FIELDS = ('qbeFacility', 'qbeCase', 'offsetAllowed', 'cedantReceiptConfirmed',
@@ -13,7 +14,7 @@ def is_qbe(name):
 
 
 def target(payload, name):
-    return payload.get('reinsuranceStructure') != 'FACILITY' and str(payload.get('classOfBusiness') or '').strip().casefold() == 'property' and is_qbe(name)
+    return payload.get('reinsuranceStructure') != 'FACILITY' and str(payload.get('classOfBusiness') or '').strip().casefold() in ('property', 'electronic equipment') and is_qbe(name)
 
 
 def applies(payload):
@@ -23,7 +24,7 @@ def applies(payload):
 def payment_dates(payload, installment):
     from .calc.payment_terms import endorsement_base_date, add_calendar_days
     source = installment.get('baseDate', '')
-    if payload.get('parentTwRef'):
+    if payload.get('parentTwRef') and not payload.get('installmentEnabled'):
         source = endorsement_base_date(payload)
     try:
         value = date.fromisoformat(source)
@@ -59,22 +60,9 @@ def legacy_completed(payload, schedule_key, item=None):
     return abs(item['outstanding']) < .005 and is_confirmed(payload, 'schedule:' + schedule_key, fingerprint)
 
 
-def status(due, reminder, confirmed, cash_remaining, today):
-    if confirmed:
-        return 'settled'
-    if not due:
-        return 'pending_review'
-    if today > due:
-        return 'overdue'
-    if today == due:
-        return 'due_today'
-    if reminder and today >= reminder:
-        return 'reminder'
-    return 'pending_confirmation' if not cash_remaining else 'upcoming'
-
-
 def apply_schedules(payload, items, now):
     from .calc.payment_terms import taipei_date
+    from .payment_policy import scheduled_payment_status
     today = taipei_date(now)
     if applies(payload):
         for item in items:
@@ -86,8 +74,10 @@ def apply_schedules(payload, items, now):
                 item['qbeFacility'] = True
                 item['qbeLegacyCompleted'] = legacy_completed(payload, item['scheduleKey'], item)
                 if item['amount'] < 0:
-                    item['status'] = status(item.get('contractDueDate'), item.get('dueDate'),
-                                            item.get('manualSettlementConfirmed'), abs(item['outstanding']) > .004, today)
+                    item['status'] = scheduled_payment_status(
+                        item.get('contractDueDate'), item.get('dueDate'), item.get('manualSettlementConfirmed'),
+                        abs(item['outstanding']) > .004, today,
+                    )
                 if item.get('sourceBaseDate'):
                     d = date.fromisoformat(item['sourceBaseDate'])
                     item['underwritingYear'] = d.year if d.month >= 8 else d.year - 1
@@ -96,24 +86,12 @@ def apply_schedules(payload, items, now):
 
 
 def claim_is_qbe(payload, tx):
-    if tx.get('source') != 'claim':
-        return False
-    split = tx.get('splitSource')
-    source = split if isinstance(split, dict) else payload
-    # A claim can use a historical endorsement's security; never infer identity
-    # from a broker/payee name or a client-supplied claim marker.
-    class_name = source.get('classOfBusiness', payload.get('classOfBusiness'))
-    if str(class_name or '').strip().casefold() != 'property':
-        return False
-    rows = objects(source.get('reinsurers'))
-    match = re.search(r'-R([1-9][0-9]*)-T[12]$', str(tx.get('txNo') or '')) if isinstance(split, dict) else None
-    index = int(match[1]) - 1 if match else tx.get('reinsurerIdx')
-    return (isinstance(index, (int, float)) and not isinstance(index, bool) and index >= 0
-            and int(index) == index and index < len(rows) and is_qbe(rows[int(index)].get('name')))
+    return is_qbe(property_claim_reinsurer(payload, tx))
 
 
 def apply_details(payload, details, schedule, now):
     from .calc.payment_terms import taipei_date
+    from .payment_policy import scheduled_payment_status
     today = taipei_date(now)
     by_key = {r['scheduleKey']: r for r in schedule}
     for no, detail in details.items():
@@ -125,8 +103,10 @@ def apply_details(payload, details, schedule, now):
             if target:
                 detail['qbeFacility'] = True
                 if detail['amount'] < 0:
-                    detail['paymentStatus'] = status(detail.get('contractDueDate'), detail.get('dueDate'),
-                                                     detail.get('manualSettlementConfirmed'), abs(detail['outstanding']) > .004, today)
+                    detail['paymentStatus'] = scheduled_payment_status(
+                        detail.get('contractDueDate'), detail.get('dueDate'), detail.get('manualSettlementConfirmed'),
+                        abs(detail['outstanding']) > .004, today,
+                    )
                 if detail['amount'] > 0:
                     detail['canCancelSettlement'] = False
         else:
@@ -141,52 +121,3 @@ def apply_details(payload, details, schedule, now):
             if detail['partyType'] == 'reinsurer' and detail['paymentDirection'] == 'receivable':
                 detail.update(qbeClaim=True, trackingHistory=[h for h in objects(payload.get('qbeClaimTracking')) if h.get('txNo') == no])
     return details
-
-
-def collection_change_error(before, after):
-    from .payment_policy import collection_change_error as check
-    return check(before, after)
-
-
-def registration_scope(payload, tx, detail):
-    """One business case/period; underlying split legs keep individual records."""
-    if tx.get('source') == 'claim':
-        if tx.get('claimId') is None or tx.get('paymentId') is None:
-            return None
-        return ('claim', str(tx.get('claimId')), str(tx.get('paymentId')))
-    if detail['partyType'] == 'cedant' and detail['amount'] < 0:
-        # The confirmed full-endorsement refund rule remains one obligation.
-        return ('return-endorsement',)
-    from .calc.payment_terms import build_payment_schedule
-    periods = {i['scheduleKey']: i['installmentId'] for i in build_payment_schedule(payload)['items']}
-    matched = {periods[p['scheduleKey']] for p in detail.get('cashParts', []) if p['scheduleKey'] in periods}
-    return ('premium', next(iter(matched))) if len(matched) == 1 else None
-
-
-def allocation_error(chosen, parsed, cases, details):
-    from .calc.swiss_facility import case_payload
-    payloads = {uid: case_payload(cases[uid]) for uid in {r['caseUid'] for r in parsed}}
-    if not (any(applies(p) for p in payloads.values()) or
-            any(d.get('qbeFacility') or d.get('qbeCase') or d.get('qbeCaseClaim') for d in chosen)):
-        return ''
-    if len(payloads) != 1:
-        return 'Record QBE receipts/payments one case at a time. The external system reference may be reused.'
-    scopes = set()
-    for row, detail in zip(parsed, chosen):
-        payload = payloads[row['caseUid']]
-        tx = next(t for t in objects(payload.get('transactions')) if t.get('txNo') == row['txNo'])
-        scopes.add(registration_scope(payload, tx, detail))
-    if None in scopes or len(scopes) != 1:
-        return 'Record one installment or claim request at a time; review any legacy transaction covering several periods.'
-    sources = {next(t.get('source', 'premium') for t in objects(cases[r['caseUid']].payload.get('transactions')) if t.get('txNo') == r['txNo']) for r in parsed}
-    if len(sources) > 1:
-        return 'Record QBE claims separately from premiums and refunds.'
-    # Each return endorsement is recorded as one full Cedant refund,
-    # even when its stored T1 obligation consists of several reinsurer/split legs.
-    for uid in {r['caseUid'] for r, d in zip(parsed, chosen) if d.get('qbeCase') and d['partyType'] == 'cedant' and d['amount'] < 0}:
-        expected = {no: abs(d['outstanding']) for no, d in details[uid].items()
-                    if d.get('qbeCase') and d['partyType'] == 'cedant' and d['amount'] < 0 and abs(d['outstanding']) > .004}
-        selected = {r['txNo']: r['value'] / 100 for r in parsed if r['caseUid'] == uid}
-        if any(abs(selected.get(no, 0) - value) > .004 for no, value in expected.items()):
-            return 'Record the entire Cedant return endorsement as one full refund; partial refunds are not allowed.'
-    return ''

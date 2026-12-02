@@ -27,12 +27,14 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Sign in").click(); page.wait_for_selector(".app-shell")
     def nav(label):
         page.locator(".app-sidebar, aside").first.get_by_text(label, exact=True).first.click()
-    for label, marker, chunk in (("Production Report", "Versioned monthly close", "Production-"), ("FX Rates", "Official monthly rates", "FxRates-"),
-                                 ("Accounting", "Unreconciled Transactions (", "Accounting-")):
-        before = len(assets); nav(label); page.get_by_text(marker).first.wait_for()
-        check(f"{label} loads its own page file on first visit", any(n.startswith(chunk) for n in [u.rsplit('/', 1)[-1] for u, s, c in assets[before:] if s == 200]))
     before = len(assets); nav("Production Report"); page.get_by_text("Versioned monthly close").first.wait_for()
-    check("a page already visited is not downloaded again", not any("/assets/Production-" in u for u, s, c in assets[before:]))
+    check("Production Report loads its page file on first visit", any(n.startswith("ProductionHub-") for n in [u.rsplit('/', 1)[-1] for u, s, c in assets[before:] if s == 200]))
+    before = len(assets); page.get_by_role("tab", name="FX Rates", exact=True).click(); page.get_by_text("Official monthly rates").first.wait_for()
+    check("FX Rates opens within the Production page", not any("/assets/ProductionHub-" in u for u, s, c in assets[before:]))
+    before = len(assets); nav("Accounting"); page.get_by_text("Unreconciled Transactions (").first.wait_for()
+    check("Accounting loads its own page file on first visit", any(n.startswith("Accounting-") for n in [u.rsplit('/', 1)[-1] for u, s, c in assets[before:] if s == 200]))
+    before = len(assets); nav("Production Report"); page.get_by_text("Versioned monthly close").first.wait_for()
+    check("a page already visited is not downloaded again", not any("/assets/ProductionHub-" in u for u, s, c in assets[before:]))
 
     # A page file that disappeared after a deployment: the app reloads the target page once and recovers.
     failed = {"n": 0}

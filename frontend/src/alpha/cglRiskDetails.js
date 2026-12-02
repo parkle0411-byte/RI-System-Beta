@@ -10,7 +10,7 @@ export const CGL_COVERAGES = [
 ]
 
 const nameKey = value => value.replace(/[A-Z]/g, c => c.toLowerCase())
-export const cglMultiOther = payload => isStandardCgl(payload) && ['QS', 'FACULTATIVE'].includes(String(payload?.reinsuranceStructure || '').toUpperCase())
+export const cglMultiOther = payload => isStandardCgl(payload) && ['QS', 'FACULTATIVE', 'XOL'].includes(String(payload?.reinsuranceStructure || '').toUpperCase())
 export function cglOtherItems(payload) {
   return Array.isArray(payload?.coveragesOtherItems) ? payload.coveragesOtherItems : (String(payload?.coveragesOther || '').trim() ? [String(payload.coveragesOther).trim()] : [])
 }
@@ -52,6 +52,7 @@ export function cglTypePrefix(payload) {
   const explicit = String(payload?.typePrefix || '').trim()
   if (explicit) return explicit
   const stored = String(payload?.type || '').trim().replace(/\s+as original$/i, '')
+  if (stored.startsWith('Excess of Loss ') && stored.endsWith(CGL_SUFFIXES.QS)) return stored.slice('Excess of Loss '.length, -CGL_SUFFIXES.QS.length).trim()
   for (const suffix of [CGL_SUFFIXES.XOL, CGL_SUFFIXES.QS]) {
     if (stored.endsWith(suffix)) return stored.slice(0, -suffix.length).trim()
   }
@@ -59,12 +60,12 @@ export function cglTypePrefix(payload) {
 }
 
 export function cglTypeSuffix(payload) {
-  return (CGL_SUFFIXES[String(payload?.reinsuranceStructure || '').trim().toUpperCase()] || CGL_SUFFIXES.QS) + ' as original'
+  return CGL_SUFFIXES.QS + ' as original'
 }
 
 export function cglType(payload) {
   const prefix = cglTypePrefix(payload)
-  return prefix ? prefix + ' ' + cglTypeSuffix(payload) : ''
+  return prefix ? (String(payload?.reinsuranceStructure || '').trim().toUpperCase() === 'XOL' ? 'Excess of Loss ' : '') + prefix + ' ' + cglTypeSuffix(payload) : ''
 }
 
 export function cglTypeIssues(payload) {
@@ -78,9 +79,7 @@ export function liabilityLimitLabel(payload) {
 
 
 export function cglUnderlyingIssues(payload) {
-  return isStandardCgl(payload) && String(payload?.reinsuranceStructure || '').trim().toUpperCase() === 'XOL'
-    && !String(payload?.underlyingLimits ?? '').trim()
-    ? [{ field: 'underlyingLimits', label: 'Underlying Limits' }] : []
+  return [] // Structured XOL limits are validated by cglXolIssues.
 }
 
 

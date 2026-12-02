@@ -30,9 +30,10 @@ try:
    u=get_user_model().objects.create_user(username='qa.effective.'+role,password='Synthetic-Only-9!')
    p=Personnel.objects.create(name='QA Effective '+role,email='qa-effective-'+role+'@example.test',department=dept,role_code=role,auth_user_id=str(u.pk),account_status='active',is_split_eligible=True,created_by='qa',updated_by='qa')
    users[role]=(u,p)
-  factory=APIRequestFactory()
+  from qa.workspace_factory import WorkspaceFactory
+  factory=APIRequestFactory();workspace=WorkspaceFactory(factory)
   def api(view,method,body,role='sales'):
-   req=getattr(factory,method)('/',body,format='json');force_authenticate(req,user=users[role][0]);return view.as_view()(req)
+   return workspace.call(view,method,body,users[role][1],users[role][0])
   stamp=datetime(2050,11,4,3,19,44,tzinfo=dtz.utc)
   def new_case(**changes):
    payload=ns['ready'](users['sales'][1]);payload.update(policyFrom='2050-10-01',policyTo='2051-10-01',originalInsuredCn='合成業績歸月',**changes)

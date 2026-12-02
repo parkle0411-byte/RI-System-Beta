@@ -15,7 +15,9 @@ from cases.generated_document_views import GeneratedCaseDocumentView
 from cases.history_views import CaseHistoryView
 from cases.placing_views import PlacingSlipView
 from cases.recycle_views import DraftRecycleBinView
-from cases.reference_views import ReconciliationReferencesView
+from cases.reference_views import ReconciliationReferencesView, AccountingReconciliationReferencesView
+from cases.reference_document_views import ReferenceDocumentsView, WorkspaceLeaseView
+from cases.reference_lineage_views import ReferenceLineageView
 from cases.views import CasesView
 from cases.facility_declaration_views import FacilityDeclarationsView, FacilityDeclarationAnnounceView
 from cases.facility_declaration_documents import FacilityDeclarationDocumentsView
@@ -59,8 +61,12 @@ urlpatterns = [
     path("api/facility-renewal", FacilityRenewalView.as_view(), name="facility-renewal"),
     path("api/case-personnel-history", CasePersonnelHistoryView.as_view(), name="case-personnel-history"),
     path("api/case-reconciliation-references", ReconciliationReferencesView.as_view(), name="case-reconciliation-references"),
+    path("api/accounting-reconciliation-references", AccountingReconciliationReferencesView.as_view(), name="accounting-reconciliation-references"),
     path("api/draft-recycle-bin", DraftRecycleBinView.as_view(), name="draft-recycle-bin"),
     path("api/case-documents", CaseDocumentsView.as_view(), name="case-documents"),
+    path("api/reference-documents", ReferenceDocumentsView.as_view(), name="reference-documents"),
+    path("api/reference-lineage", ReferenceLineageView.as_view(), name="reference-lineage"),
+    path("api/workspace-lease", WorkspaceLeaseView.as_view(), name="workspace-lease"),
     path("api/generated-case-documents", GeneratedCaseDocumentView.as_view(), name="generated-case-documents"),
     path("api/placing-slips", PlacingSlipView.as_view(), name="placing-slips"),
     path("api/case-announce", AnnounceView.as_view(), name="case-announce"),

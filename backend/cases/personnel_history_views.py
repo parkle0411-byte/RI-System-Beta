@@ -50,6 +50,8 @@ class CasePersonnelHistoryView(NoStoreMixin, APIView):
             case = self.find(request, body.get('caseUid'), lock=True)
             if not case:
                 return error(404, 'case_not_found', 'Case was not found.')
+            from .reference_leases import enforce_case_lease
+            enforce_case_lease(request, case)
             if not self.permitted(request.ri_principal, case):
                 return error(403, 'identity_permission_denied', 'Only the Case Owner, General Manager or System Administrator may confirm historical identities.')
             if isinstance(body.get('rowVersion'), bool) or body.get('rowVersion') != case.row_version:

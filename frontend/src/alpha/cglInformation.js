@@ -3,6 +3,7 @@ import { newCgl, businessText, placingExtraIssues } from './placingRules'
 import { swissCglScope } from './swissCgl'
 import { retroactiveIssues, retroactiveText } from './cglRetroactive'
 import { recallScope } from './productRecall'
+import { cglXolScope } from './cglXol'
 
 export const CGL_POLICY_FORMS = ['Occurrence Form', 'Claims-Made Form']
 export const CGL_TERRITORIES = ['Worldwide including USA/Canada', 'Worldwide excluding USA/Canada', 'USA/Canada Only', 'Other']
@@ -18,8 +19,7 @@ export function isStandardCgl(payload) {
   return String(payload?.classOfBusiness || '').trim().toLowerCase() === 'commercial general liability'
     && ['', 'QS', 'XOL', 'FACULTATIVE'].includes(String(payload?.reinsuranceStructure || '').trim().toUpperCase())
     && !(payload?.reinsurers || []).some(row => /\(Facility\)\s*$/i.test(String(row?.name || '').trim())
-      || String(row?.name || '').toLowerCase().includes('swiss re asia')
-      || (String(row?.foreignBroker || '').toLowerCase().includes('pws') && !['QS', 'FACULTATIVE'].includes(String(payload?.reinsuranceStructure || '').trim().toUpperCase())))
+      || String(row?.name || '').toLowerCase().includes('swiss re asia'))
 }
 export function cglInformationIssues(payload) {
   if (!isStandardCgl(payload) && !recallScope(payload)) return []
@@ -47,7 +47,7 @@ export function cglInformationIssues(payload) {
   })
   if (!APPLICABILITY.includes(info.specialAgreementApplies)) add('specialAgreementApplies', 'Special Agreement applicability')
   else if (info.specialAgreementApplies === 'applicable' && !filled(payload.specialAgreement)) issues.push({ field: 'specialAgreement', label: 'Special Agreement' })
-  if (recallScope(payload)) {
+  if (recallScope(payload) || cglXolScope(payload)) {
     const selected = info.insuredBusinessSelections || []
     if (!selected.length) add('insuredBusinessSelections', 'Insured’s Business — select at least one available option')
     if (selected.includes('Other') && !filled(info.insuredBusinessOther)) add('insuredBusinessOther', 'Insured’s Business — Other')
@@ -56,7 +56,7 @@ export function cglInformationIssues(payload) {
       if (row.region === 'Other' && !filled(row.regionOther)) add(`estimatedTurnover.${i}.regionOther`, 'Turnover Region — Other')
     })
   }
-  return issues.filter(i => !((newCgl(payload) || recallScope(payload)) && i.field === 'cglInformation.insuredBusiness')).concat(newCgl(payload) ? placingExtraIssues(payload).filter(i => i.field.startsWith('cglInformation.')) : [])
+  return issues.filter(i => !((newCgl(payload) || recallScope(payload) || cglXolScope(payload)) && i.field === 'cglInformation.insuredBusiness')).concat(newCgl(payload) ? placingExtraIssues(payload).filter(i => i.field.startsWith('cglInformation.')) : [])
 }
 
 export function cglInformationRows(payload) {
@@ -67,7 +67,7 @@ export function cglInformationRows(payload) {
     rows.push({ label: 'Extended Reporting Period', value: info.extendedReportingApplies === 'applicable' ? info.extendedReportingPeriod || '—' : info.extendedReportingApplies === 'notApplicable' ? 'Not applicable' : '—' })
   }
   rows.push({ label: 'Territorial / Jurisdiction Limits', value: info.territorialLimits === 'Other' ? info.territorialOther || '—' : info.territorialLimits || '—' },
-    { label: 'Insured’s Business', value: (newCgl(payload) || recallScope(payload) ? businessText(info) : info.insuredBusiness) || '—' }, { label: 'Insured’s Products', value: info.insuredProducts || '—' },
+    { label: 'Insured’s Business', value: (newCgl(payload) || recallScope(payload) || cglXolScope(payload) ? businessText(info) : info.insuredBusiness) || '—' }, { label: 'Insured’s Products', value: info.insuredProducts || '—' },
     { label: 'Estimated Turnover', value: (info.estimatedTurnover || []).map(row => `${((newCgl(payload) || recallScope(payload)) && row.region === 'Other' ? row.regionOther : row.region) || '—'} · ${row.currency || '—'} ${row.amount == null ? '—' : Number(row.amount).toLocaleString('en-US', { maximumFractionDigits: 20 })}`).join('\n') || '—' },
     { label: 'Insured’s Website', value: info.insuredWebsite || '—' })
   return rows
@@ -100,11 +100,13 @@ export function cglTurnoverDocumentText(payload) {
 }
 
 export function initializeCglAggregate(p) {
+  if (String(p?.reinsuranceStructure || '').toUpperCase() === 'XOL') return
   if (!isStandardCgl(p)) return
   if (!['auto','manual'].includes(p.cglAggregateMode)) p.cglAggregateMode = p.aggregateLimit == null || p.aggregateLimit === '' || Number(p.aggregateLimit) === 0 ? 'auto' : 'manual'
   if (p.cglAggregateMode === 'auto') p.aggregateLimit = p.limitOfLiability ?? null
 }
 export function cglAggregateIssues(p) {
+  if (String(p?.reinsuranceStructure || '').toUpperCase() === 'XOL') return []
   return isStandardCgl(p) && (p.aggregateLimit == null || String(p.aggregateLimit).trim() === '' || !Number.isFinite(Number(p.aggregateLimit)) || Number(p.aggregateLimit) <= 0)
     ? [{field:'aggregateLimit', label:'Aggregate Limit must be greater than 0'}] : []
 }

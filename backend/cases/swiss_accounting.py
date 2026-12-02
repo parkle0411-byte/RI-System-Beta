@@ -9,7 +9,7 @@ from .models import Case
 
 
 def swiss_action(view, request, body):
-    from .accounting_views import _can_edit, _error, _iso_now, _real_date
+    from .accounting_views import _can_edit, _error, _iso_now
     from ri_system.authz import actor_from
     if not _can_edit(request.ri_principal):
         return _error(403, 'permission_denied', 'Accounting write access is required.')

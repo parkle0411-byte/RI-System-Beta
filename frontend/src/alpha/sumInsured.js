@@ -1,4 +1,9 @@
 // Shared by the Case form, readiness checks and document download checks.
+export function validSumInsuredAmount(value) {
+  const amount = Number(value)
+  return Number.isFinite(amount) && amount > 0
+}
+
 export function sumItemKey(value) {
   return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 }

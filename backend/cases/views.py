@@ -130,7 +130,7 @@ class CasesView(NoStoreMixin, APIView):
             raise AuthError(403, "PERMISSION_DENIED", "You do not have permission to read cases.")
         case_uid = request.query_params.get("caseUid")
         if case_uid:
-            return self.get_case(case_uid, person)
+            return self.get_case(case_uid, person, latest=request.query_params.get('latest') == '1')
         return self.list_cases(person)
 
     # ---- 列表 ---------------------------------------------------------------
@@ -197,11 +197,16 @@ class CasesView(NoStoreMixin, APIView):
 
     # ---- 單筆 ---------------------------------------------------------------
 
-    def get_case(self, case_uid, person):
+    def get_case(self, case_uid, person, latest=False):
         parsed = _parse_uuid(case_uid)
         row = visible_cases(person).select_related('ae_personnel').filter(case_uid=parsed).first() if parsed else None
         if row is None:
             return _error(404, "case_not_found", "Case was not found.")
+        if latest and row.parent_case_id is None:
+            newest = visible_cases(person).select_related('ae_personnel').filter(
+                parent_case_id=row.pk, status__in=['posted', 'closed']).order_by('-id').first()
+            if newest:
+                row = newest
         # 記帳交易上儲存的 settlement 對「保費來源」的列永遠是過時的（付款條件上線後沒有東西再寫它）。
         # 即時計算逐筆保費、理賠收付與保留經紀費狀態；回傳欄位不寫回資料庫。
         from .calc.swiss_facility import case_payload
@@ -232,8 +237,24 @@ class CasesView(NoStoreMixin, APIView):
                  **{k:v for k,v in cash.get(t.get("txNo"), {}).items() if k in ("cashTracking","cashDescription","paymentDirection","paid","outstanding")}}
                 if isinstance(t, dict) else t for t in payload["transactions"]
             ]
+        preview = {
+            'id': row.pk, 'caseUid': str(row.case_uid), 'twRef': row.tw_ref, 'status': row.status, 'rowVersion': row.row_version,
+            'caseKind': row.case_kind, 'reinsuranceStructure': row.reinsurance_structure,
+            **manual_tw_ref_fields(payload), **list_financials(payload),
+            'originalInsured': _first_text(payload, 'facilityName') if row.reinsurance_structure == 'FACILITY' else _first_text(payload, 'originalInsured', 'original_insured'),
+            'originalInsuredCn': _first_text(payload, 'originalInsuredCn'),
+            'reinsurers': [_json_text(item, 'name') for item in (payload.get('reinsurers') if isinstance(payload.get('reinsurers'), list) else []) if isinstance(item, dict)],
+            'reinsured': row.reinsured_name_snapshot or '', 'className': row.class_name_snapshot or row.class_code_snapshot or '',
+            'currency': payload.get('currency') or row.currency or '',
+            'aeName': row.ae_personnel.name if row.status == 'draft' and row.ae_personnel_id else row.ae_name_snapshot or '',
+            'effectiveDate': row.effective_date, 'expirationDate': row.expiration_date,
+            'effectiveTime': '00:00' if payload.get('policyFromTime') == '00:00' else '12:00',
+            'expirationTime': '00:00' if payload.get('policyToTime') == '00:00' else '12:00',
+            'endoEffectiveDate': payload.get('endoEffectiveDate') or '',
+        }
         return Response({
             "ok": True, "displayVersion": DISPLAY_VERSION,
+            'preview': preview,
             "case": {
                 "id": row.pk, "caseUid": str(row.case_uid), "twRef": row.tw_ref, "status": row.status,
                 "caseKind": row.case_kind, "parentCaseId": row.parent_case_id, "insuredMaster": insured_master.information(row.insured_master),
@@ -249,6 +270,9 @@ class CasesView(NoStoreMixin, APIView):
         body = request.data if isinstance(request.data, dict) else {}
         if isinstance(body.get("case"),dict) and body["case"].get("parentTwRef"):
             return _error(400,"workflow_required","Create endorsements through the Case workflow.")
+        from .oversea import enabled as oversea_enabled
+        if oversea_enabled(body.get('case')):
+            body['case'].pop('renewedFromTwRef', None)
         from .placing_rules import promote
         if isinstance(body.get('case'), dict):
             body['case'] = promote(financial_input(body['case']))
@@ -328,10 +352,12 @@ class CasesView(NoStoreMixin, APIView):
                 if prior:
                     if prior.status != 'draft' or prior.is_archived or prior.recycled_at:
                         return _error(409, 'draft_retry_unavailable', 'The saved draft has moved to another workflow state.')
+                    from .reference_leases import initial_case_lease
+                    lease = initial_case_lease(request, prior, body.get('workspaceToken'))
                     return Response({'ok': True, 'recoveredDraft': True, 'case': {
                         'id': prior.pk, 'caseUid': str(prior.case_uid), 'status': prior.status,
                         'rowVersion': prior.row_version, 'savedAt': prior.updated_at,
-                    }})
+                    }, 'workspaceLease': lease})
             ref_error = manual_reference_error(payload)
             if ref_error:
                 return _error(409, "manual_reference_conflict", ref_error)
@@ -354,13 +380,15 @@ class CasesView(NoStoreMixin, APIView):
                 )
             except IntegrityError:
                 return _error(400, "validation_failed", "The case data violates a database rule.")
+            from .reference_leases import initial_case_lease
+            lease = initial_case_lease(request, case, body.get('workspaceToken'))
             record_snapshot(entity_type="case", entity_id=case_uid, version=1, reason="draft_created",
                             data=after, created_by=actor_info["id"])
             record_audit(entity_type="case", entity_id=case_uid, action="create_draft", before=None, after=after,
                          actor=actor_info, request_id=request_id_from(request),
                          metadata={"displayVersion": DISPLAY_VERSION, "milestone": "new-case-draft"})
         return Response({
-            "ok": True, "displayVersion": DISPLAY_VERSION,
+            "ok": True, "displayVersion": DISPLAY_VERSION, "workspaceLease": lease,
             "case": {"id": case.pk, "caseUid": str(case.case_uid), "status": case.status,
                      "rowVersion": case.row_version, "insuredMaster": insured_master.information(case.insured_master), "savedAt": case.updated_at},
         }, status=201)
@@ -389,6 +417,8 @@ class CasesView(NoStoreMixin, APIView):
             )
             if current is None:
                 return _error(404, "case_not_found", "Case was not found.")
+            from .reference_leases import enforce_case_lease
+            enforce_case_lease(request, current)
             if current.status not in ("draft", "posted", "reversed") and not (current.status == "closed" and property_enabled(current.payload)):
                 return _error(409, "case_not_editable", "Only Draft, Announced, or Reversed cases can be edited.")
             if current.row_version != expected_version:
@@ -397,10 +427,39 @@ class CasesView(NoStoreMixin, APIView):
 
             supplied_case = financial_input(body.get("case"), current.payload)
             if isinstance(supplied_case,dict):
+                from .cgl_xol import scope as cgl_xol_scope
+                old = current.payload or {}
+                if cgl_xol_scope(old) and str(old.get('currency') or '') != str(supplied_case.get('currency') or ''):
+                    if current.status != 'draft' or current.case_kind == 'endorsement':
+                        return _error(409, 'cgl_xol_currency_locked', 'Currency is locked after Announce and on endorsements.')
+                    x = supplied_case.get('cglXol') if isinstance(supplied_case.get('cglXol'),dict) else {}
+                    amounts = [supplied_case.get('limitOfLiability'), supplied_case.get('originalPremium'), x.get('underlyingAmount')]
+                    amounts += [r.get('amount') for r in x.get('sublimits',[]) if isinstance(r,dict)]
+                    retentions = x.get('retentions') if isinstance(x.get('retentions'),dict) else {}
+                    amounts += [r.get('amount') for r in retentions.values() if isinstance(r,dict)]
+                    amounts += [r.get('premium') for key in ('reinsurers','performanceInstallments') for r in supplied_case.get(key,[]) if isinstance(r,dict)]
+                    if any(v is not None and str(v).strip() != '' for v in amounts):
+                        return _error(409, 'cgl_xol_currency_amounts_required_clear', 'Clear case-currency amounts before changing currency.')
+                from .property_xol import VERSION as PROPERTY_XOL_VERSION
+                supplied_case.pop('propertyXolRules', None)
+                if (old.get('propertyXolRules') == PROPERTY_XOL_VERSION and
+                    supplied_case.get('classOfBusiness') == 'Property' and
+                    supplied_case.get('reinsuranceStructure') == 'XOL'):
+                    supplied_case['propertyXolRules'] = PROPERTY_XOL_VERSION
+                elif (current.status == 'draft' and not current.tw_ref and
+                      (old.get('reinsuranceStructure') != 'XOL' or old.get('classOfBusiness') != 'Property') and
+                      supplied_case.get('reinsuranceStructure') == 'XOL' and
+                      supplied_case.get('classOfBusiness') == 'Property'):
+                    supplied_case['propertyXolRules'] = PROPERTY_XOL_VERSION
                 from .placing_rules import KEY
                 supplied_case.pop(KEY, None)
                 if KEY in (current.payload or {}): supplied_case[KEY] = current.payload[KEY]
                 supplied_case["parentTwRef"] = (current.payload or {}).get("parentTwRef") or "" if current.case_kind=="endorsement" else ""
+                from .oversea import enabled as oversea_enabled
+                if oversea_enabled(current.payload):
+                    supplied_case['renewedFromTwRef'] = (current.payload or {}).get('renewedFromTwRef') or '' if current.case_kind == 'renewal' else ''
+                    if current.case_kind == 'renewal': supplied_case['newOrRenew'] = 'Renew'
+                    elif current.case_kind == 'endorsement': supplied_case['newOrRenew'] = (current.payload or {}).get('newOrRenew') or 'New'
             incomplete = body.get('incompleteDraft') is True
             if incomplete and (current.status != 'draft' or not draft_input.scope(supplied_case, current.payload)):
                 return _error(409, 'incomplete_draft_scope', 'Automatic saving is available only for incomplete ordinary QS Drafts.')
@@ -426,8 +485,6 @@ class CasesView(NoStoreMixin, APIView):
                 from .oversea import enabled as oversea_enabled
                 if oversea_enabled(current.payload) and 'premiumAdjustment' in current.payload:
                     candidate.setdefault('premiumAdjustment', current.payload['premiumAdjustment'])
-                if not oversea_enabled(current.payload) and (candidate.get('installmentEnabled') is True or candidate.get('performanceInstallments')):
-                    return _error(400, 'endorsement_installments_not_allowed', 'Endorsements must use a single premium settlement.')
                 error = date_edit_error(candidate, draft_input.input_for(current.payload or {}), unlocked=body.get("endorsementUnlocked") is True)
                 if error:
                     return _error(409, "endorsement_period_locked", error)

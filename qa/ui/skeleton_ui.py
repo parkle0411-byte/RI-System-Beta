@@ -14,7 +14,7 @@ PAGES = [  # (name, path, api regex, container selector, expected skeleton kind 
     ("Personnel", "/personnel", r"/api/personnel", ".personnel-card"),
     ("Production Report", "/production", r"/api/production-report", ".production-report-card"),
     ("Accounting", "/accounting", r"/api/accounting", "[data-testid=accounting-list]"),
-    ("FX Rates", "/fx-rates", r"/api/fx-rates", ".table-card"),
+    ("FX Rates", "/fx-rates", r"/api/fx-rates", ".table-card:not(.production-report-card)"),
     ("Audit Log", "/audit", r"/api/audit-log", ".table-card"),
     ("Draft Recycle Bin", "/recycle", r"/api/draft-recycle-bin", ".table-card"),
     ("Dashboard", "/dashboard", r"/api/dashboard($|\?)", ".rdash"),
@@ -25,6 +25,8 @@ HEADS_JS = """sel => { const h = document.querySelector(sel); const t = h.matche
   return [...t.querySelectorAll('.el-table__header-wrapper thead tr:last-child th:not(.gutter)')].map(th => { const r = th.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, shown: getComputedStyle(th).visibility === 'visible' } }) }"""
 ROWS_JS = """sel => { const h = document.querySelector(sel); const t = h.matches('.el-table') ? h : [...h.querySelectorAll('.el-table')].find(x => x.getBoundingClientRect().width > 0); if (!t) return [];
   return [...t.querySelectorAll('.el-table__body-wrapper tbody tr.el-table__row')].slice(0, 3).map(tr => [...tr.children].map(td => { const r = td.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } })) }"""
+TABLE_Y_JS = """sel => { const t = document.querySelector(sel); if (!t) return null;
+  const r = t.getBoundingClientRect(); return { top: r.top, bottom: r.bottom } }"""
 DASH_JS = """() => [...document.querySelectorAll('.rdash .stat-value, .rdash .kpi .val, .rdash .gp-v')].map(e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, h: r.height, gp: e.classList.contains('gp-v') } })"""
 
 def login(page, user):
@@ -58,12 +60,24 @@ with sync_playwright() as p:
         page.screenshot(path=f"/ui/out/skeleton-{name.replace(' ', '-').lower()}.png")
         bars = page.evaluate(BARS_JS)
         is_table = name != "Dashboard"
-        heads = page.evaluate(HEADS_JS, sel) if is_table else None
         dash_before = page.evaluate(DASH_JS) if not is_table else None
+        tables = []
         if is_table:
-            first = [x for x in bars if x["row"] == "0"]
-            check(f"{name}: the real table headings stay visible while loading", heads and all(h["shown"] for h in heads), heads)
-            check(f"{name}: each skeleton column sits inside its real column heading", first and all(any(h["x"] - 1 <= x["x"] and x["x"] + x["w"] <= h["x"] + h["w"] + 1 for h in heads) for x in first), (first, heads))
+            table_selectors = (
+                (".production-versions .el-table", ".production-report-card .production-table")
+                if name == "Production Report" else (sel,)
+            )
+            for table_selector in table_selectors:
+                heads = page.evaluate(HEADS_JS, table_selector)
+                first = [x for x in bars if x["row"] == "0"]
+                if len(table_selectors) > 1:
+                    bounds = page.evaluate(TABLE_Y_JS, table_selector)
+                    first = [x for x in first if bounds["top"] <= x["y"] < bounds["bottom"]]
+                tables.append((table_selector, heads, first))
+            check(f"{name}: the real table headings stay visible while loading", all(heads and all(h["shown"] for h in heads) for _, heads, _ in tables), tables)
+            check(f"{name}: each skeleton column sits inside its real column heading",
+                  all(first and all(any(h["x"] - 1 <= x["x"] and x["x"] + x["w"] <= h["x"] + h["w"] + 1 for h in heads)
+                                    for x in first) for _, heads, first in tables), tables)
         for r in held: r.continue_()
         page.unroute("**/api/**", handler)
         page.wait_for_function("() => !document.querySelector('.skeleton-mask')", timeout=20000)
@@ -71,16 +85,19 @@ with sync_playwright() as p:
         check(f"{name}: the block is visible and not covered afterwards", host.is_visible())
         page.wait_for_timeout(700)
         if is_table:
-            after = page.evaluate(HEADS_JS, sel); rows = page.evaluate(ROWS_JS, sel)
-            moved = [(a["x"] - b["x"], a["y"] - b["y"]) for a, b in zip(after, heads)]
-            print(f"MEASURE {name}: signed heading dy {round(moved[0][1]) if moved else None}", flush=True)
-            print(f"MEASURE {name}: heading shift {max((abs(m[1]) for m in moved), default=0):.0f}px, rows loaded {len(rows)}, row heights {[round(r[0]['h']) for r in rows]}", flush=True)
-            if rows:
-                bad = []
-                for x in first:
-                    cell = rows[0][int(x["col"])]; mid = x["y"] + x["h"] / 2
-                    if not (cell["x"] - 1 <= x["x"] and x["x"] + x["w"] <= cell["x"] + cell["w"] + 1 and cell["y"] - 8 <= mid <= cell["y"] + cell["h"] + 8): bad.append((x, cell))
-                check(f"{name}: the first skeleton row lines up with the first data row (same columns, same place)", not bad, bad[:3])
+            for table_selector, heads, first in tables:
+                after = page.evaluate(HEADS_JS, table_selector); rows = page.evaluate(ROWS_JS, table_selector)
+                moved = [(a["x"] - b["x"], a["y"] - b["y"]) for a, b in zip(after, heads)]
+                print(f"MEASURE {name}: signed heading dy {round(moved[0][1]) if moved else None}", flush=True)
+                print(f"MEASURE {name}: heading shift {max((abs(m[1]) for m in moved), default=0):.0f}px, rows loaded {len(rows)}, row heights {[round(r[0]['h']) for r in rows]}", flush=True)
+                if rows:
+                    bad = []
+                    # The versions table can shrink after loading and move the report table.
+                    heading_shift = moved[0][1] if len(tables) > 1 and moved else 0
+                    for x in first:
+                        cell = rows[0][int(x["col"])]; mid = x["y"] + x["h"] / 2 + heading_shift
+                        if not (cell["x"] - 1 <= x["x"] and x["x"] + x["w"] <= cell["x"] + cell["w"] + 1 and cell["y"] - 8 <= mid <= cell["y"] + cell["h"] + 8): bad.append((x, cell))
+                    check(f"{name}: the first skeleton row lines up with the first data row (same columns, same place)", not bad, bad[:3])
         else:
             dash_after = page.evaluate(DASH_JS)
             shift = [(round(a["x"] - b["x"]), round(a["y"] - b["y"])) for a, b in zip(dash_after, dash_before)]

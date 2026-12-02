@@ -9,12 +9,11 @@ const ForgotPassword = () => import('../views/ForgotPassword.vue')
 const ResetPassword = () => import('../views/ResetPassword.vue')
 const CaseWorkspace = () => import('../views/CaseWorkspace.vue')
 const RecycleBin = () => import('../views/RecycleBin.vue')
-const FxRates = () => import('../views/FxRates.vue')
 const MasterData = () => import('../views/MasterData.vue')
 const Personnel = () => import('../views/Personnel.vue')
 const AuditLog = () => import('../views/AuditLog.vue')
 const Accounting = () => import('../views/Accounting.vue')
-const Production = () => import('../views/Production.vue')
+const Production = () => import('../views/ProductionHub.vue')
 const Dashboard = () => import('../views/Dashboard.vue')
 const SystemStatus = () => import('../views/SystemStatus.vue')
 const NoAccess = () => import('../views/NoAccess.vue')
@@ -29,9 +28,8 @@ export const allNavigation = [
   { id: 'legacy', path: '/legacy', label: 'Legacy Data (Old Register)', icon: NAV_ICONS.legacy, permission: 'legacy.read' },
   { id: 'mdm', path: '/mdm', label: 'Master Data Management', icon: NAV_ICONS.mdm, anyPermission: ['mdm.read', 'cases.read.all'] },
   { id: 'personnel', path: '/personnel', label: 'Personnel & Accounts', icon: NAV_ICONS.personnel, anyPermission: ['personnel.read', 'personnel.read.team'] },
-  { id: 'production', path: '/production', label: 'Production Report', icon: NAV_ICONS.production, permission: 'production.read' },
+  { id: 'production', path: '/production', label: 'Production Report', icon: NAV_ICONS.production, anyPermission: ['production.read', 'fx.read'] },
   { id: 'accounting', path: '/accounting', label: 'Accounting', icon: NAV_ICONS.accounting, permission: 'accounting.read' },
-  { id: 'fxrates', path: '/fx-rates', label: 'FX Rates', icon: NAV_ICONS.fxrates, permission: 'fx.read' },
   { id: 'recycle', path: '/recycle', label: 'Draft Recycle Bin', icon: NAV_ICONS.recycle, phase: '5 years', permission: 'recycle.read' },
   { id: 'system-reference', path: '/system-reference', label: 'System Reference Data', icon: NAV_ICONS.reference, permission: 'accounts.manage' },
   { id: 'audit', path: '/audit', label: 'Audit Log', icon: NAV_ICONS.audit, permission: 'audit.read' }
@@ -58,7 +56,7 @@ export function navAllowed(item) {
   return item.permission ? can(item.permission) : (item.anyPermission || []).some(can)
 }
 
-const component = { legacy: LegacyTransactions, 'system-reference': SystemReference, cases: CaseWorkspace, recycle: RecycleBin, mdm: MasterData, personnel: Personnel, fxrates: FxRates, audit: AuditLog, accounting: Accounting, production: Production, dashboard: Dashboard }
+const component = { legacy: LegacyTransactions, 'system-reference': SystemReference, cases: CaseWorkspace, recycle: RecycleBin, mdm: MasterData, personnel: Personnel, audit: AuditLog, accounting: Accounting, production: Production, dashboard: Dashboard }
 const routes = [
   { path: '/login', name: 'login', component: Login, meta: { public: true } },
   // 忘記密碼（VM 專有；寄信啟用後登入頁才有入口）
@@ -66,6 +64,7 @@ const routes = [
   { path: '/reset-password', name: 'reset-password', component: ResetPassword, meta: { public: true } },
   { path: '/', name: 'home', redirect: () => (allNavigation.find(navAllowed) || { path: can('foundation.read') ? '/system-status' : '/no-access' }).path },
   ...allNavigation.map((item) => ({ path: item.path, name: item.id, component: component[item.id], meta: { nav: item } })),
+  { path: '/fx-rates', redirect: to => ({ path: '/production', query: { ...to.query, tab: 'fx' }, hash: to.hash }) },
   { path: '/insured', redirect: to => ({ path: '/mdm', query: { ...to.query, tab: 'insured' } }) },
   // System status：只有 System Administrator（foundation.read；後端 /health/ 同樣檢查）
   { path: '/system-status', name: 'system-status', component: SystemStatus, meta: { permission: 'foundation.read' } },

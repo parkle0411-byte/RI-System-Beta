@@ -86,7 +86,9 @@ for flag,rows in [(True,[]),(False,[dict(id='bad',premium=1)]),(True,ready['perf
  p=copy.deepcopy(child.payload);p.update(parentTwRef='',installmentEnabled=flag,performanceInstallments=rows)
  before=child.row_version
  r=save(child,p);child.refresh_from_db()
- check('API cannot add endorsement installments even with spoofed identity '+str(flag)+str(len(rows)),r.status_code==400 and child.row_version==before)
+ check('spoofed parent cannot change endorsement identity '+str(flag)+str(len(rows)),(r.status_code==400 and child.row_version==before) or (r.status_code==200 and child.payload.get('parentTwRef')==root.tw_ref))
+clean=copy.deepcopy(child.payload);clean.update(installmentEnabled=False,performanceInstallments=[])
+r=save(child,clean);assert r.status_code==200,r.content;child.refresh_from_db()
 # 2026-10-16／10-20：批單 Cedant 天數由該批單自行填寫（取代 10/07「繼承原保單、批單不可改」），Draft 可填入並保存。
 p=copy.deepcopy(child.payload);p['paymentTermsDays']=90
 r=save(child,p);child.refresh_from_db()

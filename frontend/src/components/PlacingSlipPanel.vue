@@ -3,10 +3,10 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { apiFetch } from '../api'
 import { can } from '../auth'
-const props = defineProps({ caseRecord: { type: Object, required: true } })
+const props = defineProps({ caseRecord: { type: Object, required: true }, operationAllowed: { type: Boolean, default: true } })
 const state = ref({ versions: [], eligible: false })
 const busy = ref(false), description = ref(''), annual = ref(true), chosen = ref(null), issues = ref([])
-const writable = computed(() => can('documents.write') && props.caseRecord.status === 'draft')
+const writable = computed(() => props.operationAllowed && can('documents.write') && props.caseRecord.status === 'draft')
 const base = () => '/api/placing-slips?caseUid=' + encodeURIComponent(props.caseRecord.caseUid)
 async function read(response) {
   const b = await response.json()

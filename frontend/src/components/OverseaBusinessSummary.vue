@@ -4,7 +4,7 @@ import { RICaseCalculations } from '../alpha/caseCalculations'
 import { formatMoney, formatPolicyPeriod } from '../alpha/format'
 defineProps({payload:{type:Object,required:true}})
 </script>
-<template><section class="overview-card" data-testid="oversea-business-summary"><h2>Oversea Business</h2><dl class="overview-kv">
+<template><section class="overview-card" data-testid="oversea-business-summary"><h2>Oversea Business</h2><dl class="overview-kv"><dt>New / Renew</dt><dd>{{ payload.newOrRenew || 'New' }}</dd>
 <dt>Class</dt><dd>{{ payload.classOfBusiness || '—' }}</dd>
 <dt>Insured (EN)</dt><dd>{{ payload.originalInsured || '—' }}</dd>
 <dt>Insured (CN)</dt><dd>{{ payload.originalInsuredCn || '—' }}</dd>

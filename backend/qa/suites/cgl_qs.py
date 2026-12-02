@@ -18,7 +18,7 @@ def ready(person):
     return dict(ownerPersonnelId=person.pk,aePersonnelId=person.pk,ae=person.name,classOfBusiness='Commercial General Liability',classCode='GL',reinsuranceStructure='QS',
         typePrefix='Commercial General Liability',currency='USD',newOrRenew='New',reinsured='QA Cedant',originalInsured='QA Insured',originalInsuredCn='測試被保險人',
         policyFrom='2026-01-01',policyTo='2027-01-01',situations=[dict(address='Synthetic test road',postcode='')],interest='Reinsurance of original liability.',
-        limitOfLiability=1000000,aggregateLimit=5000000,deductibles='As original',originalConditions='As original',reinsuredRetention='Advice waived',originalExclusions='',
+        limitOfLiability=1000000,aggregateLimit=5000000,deductibles='As original',originalConditions='As original',reinsuredRetention='Advice waived',originalExclusions='As original',
         coverages=['Medical Payment'],lossAdvisedDate='2026-01-01',lossRecordYears=0,lossRecord=[],originalPremium=1000,riCommPct=0,taxPct=0,paymentTermsDays=90,
         reinsurers=[dict(name='Berkley Insurance Company',sharePct=100,premium=800,riCommPct=0,taxPct=0,paymentTermsDays=90,foreignBroker='PWS Global Risks Limited')],
         cglInformation=dict(policyForm='Occurrence Form',territorialLimits='USA/Canada Only',insuredBusiness='Business',insuredBusinessSelections=['Other'],insuredBusinessOther='Business',insuredProducts='Products',
@@ -68,6 +68,10 @@ try:
     r=update(case,{**minimum,'classOfBusiness':'','reinsuranceStructure':''});check('cleared setup values still save an existing draft',r.status_code==200,r.content[:500]);case.refresh_from_db()
     check('cleared setup values retained',case.payload['draftInput']['classOfBusiness']=='' and case.payload['draftInput']['reinsuranceStructure']=='')
     base=ready(person)
+    for field in ('originalExclusions', 'originalConditions'):
+        incomplete=copy.deepcopy(base); incomplete[field]=''
+        check(field+' required at formal validation',any(i['field']==field for i in validate_announce_ready(incomplete,allow_zero_loss_years=True)))
+        check(field+' may remain blank in draft',not normalize_draft(incomplete)['errors'])
     other=Personnel.objects.create(name='QS Other Staff',department='business_1',role_code='viewer',is_split_eligible=True,created_by='qa',updated_by='qa')
     from cases.resolve import resolve_personnel_splits
     for pair in [(40,60),(70,30)]:
@@ -78,7 +82,7 @@ try:
     xol=create({**base,'reinsuranceStructure':'XOL'},False)
     r=update(xol,{**base,'reinsuranceStructure':''});check('clearing XOL does not opt into QS autosave',r.status_code==409,r.content[:400])
     check('PWS stays in ordinary CGL QS',is_standard_cgl(base))
-    check('PWS XOL scope is unchanged',not is_standard_cgl({**base,'reinsuranceStructure':'XOL'}))
+    check('PWS XOL uses the CGL scope',is_standard_cgl({**base,'reinsuranceStructure':'XOL'}))
     normalized=normalize_draft(base);check('complete QS normalizes',not normalized['errors'],normalized['errors'])
     check('PD required timing, blank postcode and zero commissions accepted',not validate_announce_ready(normalized['value'],allow_zero_loss_years=True),validate_announce_ready(normalized['value'],allow_zero_loss_years=True))
     hidden={**base,'aggregateLimit':5000000,'sumInsured':[dict(category='Legacy item',amount='unfinished')]}

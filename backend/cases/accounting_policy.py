@@ -42,6 +42,11 @@ def scope(p):
     return bool(names)
 
 def fixed_cedant(p):
+    from .cgl_xol import scope as cgl_xol_scope
+    if cgl_xol_scope(p):
+        from .swiss_cgl import target as swiss_cgl
+        names = [r.get('name') for r in rows(p.get('reinsurers')) if r.get('name')]
+        return bool(names) and all(swiss_cgl(p, name) for name in names)
     return scope(p) and any(facility(r.get('name')) for r in rows(p.get('reinsurers')))
 
 def legacy_math(p):

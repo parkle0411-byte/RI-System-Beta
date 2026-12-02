@@ -69,10 +69,10 @@ with transaction.atomic():
    check(f'{structure} normalization does not mutate input',payload==original)
    issues=validate_announce_ready(norm['value'],allow_zero_loss_years=True)
    check(f'{structure} Announce minimum matches save',any(i['label']==MSG for i in issues)==(len(rows)<2))
- # Ordinary payment defaults and endorsement prohibitions are retained.
+ # Ordinary payment defaults remain; endorsements now allow installments.
  check('ordinary incomplete draft without installments accepted',not normalize_draft({})['errors'])
  for rows in [periods[:1],periods]:
   norm=normalize_draft(body(installmentEnabled=True,performanceInstallments=rows),allow_negative_premiums=True)
-  check('endorsement installment prohibition retained','Endorsements must use a single premium settlement; installments are not allowed.' in norm['errors'])
+  check('endorsement installment prohibition removed','Endorsements must use a single premium settlement; installments are not allowed.' not in norm['errors'])
  transaction.set_rollback(True)
 print(f'{len(checks)}/{len(checks)} passed; database changes rolled back',flush=True)

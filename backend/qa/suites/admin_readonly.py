@@ -75,7 +75,8 @@ try:
         # --- 註冊了什麼 ---
         registered = {m.__name__ for m in admin.site._registry}
         # 2026-10-19：Lloyd's Market 共用信評（MarketRatingProfile）也以唯讀方式註冊
-        check("exactly 18 RI models are registered, including Legacy entry support", registered == {"NumberCounter", "LegacyReason", "ImportBatch", "LegacyTransaction", "LegacyAudit", "FinanceReconciliationBatch", "MarketRatingProfile", "Case", "CaseDocument", "ReferenceSequence", "DraftRecycleBin", "Personnel", "MasterRecord", "FxRate", "AuditLog", "EntitySnapshot", "SignedSlipAlert", "PaymentAlert"}, registered)
+        expected = {"NumberCounter", "LegacyReason", "ImportBatch", "LegacyTransaction", "LegacyAudit", "FinanceReconciliationBatch", "MarketRatingProfile", "Case", "CaseDocument", "ReferenceSequence", "DraftRecycleBin", "Personnel", "MasterRecord", "FxRate", "AuditLog", "EntitySnapshot", "SignedSlipAlert", "PaymentAlert", "CaseWorkspaceLease", "ReferenceCollectionLease", "ReferenceCollection", "ReferenceYearLink", "ReferenceDocument", "ReferenceDocumentVersion", "ReferenceDocumentEvent", "ReferenceLineageReview", "ReferenceMissingFile", "ReferenceUploadBatch", "ReferenceUploadItem"}
+        check("all RI and reference-document models are registered read-only", registered == expected, registered)
         check("Django User / Group (password hashes) are NOT registered", User not in admin.site._registry and "Group" not in registered)
         try: admin.site.register(User, admin.ModelAdmin)
         except Exception: pass

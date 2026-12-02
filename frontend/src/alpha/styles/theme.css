@@ -303,6 +303,7 @@ button, input, select { font: inherit; }
 .policy-date-time { width: 100%; display: grid; grid-template-columns: minmax(0,1fr) 104px; gap: 8px; }
 .policy-date-time .el-date-editor, .policy-date-time .el-select { width: 100%; }
 .insured-preview-link.el-button { max-width: 100%; padding: 0; font-weight: 500; text-align: left; white-space: normal; }
+.currency-change-confirm .el-message-box__message p { white-space: pre-line; }
 .case-preview-dialog.el-dialog { border-radius: 12px; background: var(--surface-card); }
 .case-preview-dialog .el-dialog__header { margin-right: 0; padding: 22px 24px 14px; border-bottom: 1px solid var(--border); }
 .case-preview-dialog .el-dialog__body { padding: 20px 24px; }
