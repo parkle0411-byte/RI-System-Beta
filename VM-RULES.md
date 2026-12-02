@@ -558,7 +558,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - 欄位對應（續）：Description = 英文被保險人；Cedant's Policy No. = Statement No.；Bkg. (in TWD) 是整筆，Re Dept. Bkg. (in TWD) 是 AE，差額歸 Sub AE。分績保留原金額，不重算。原幣金額、台幣金額、匯率及原始 Excel 保留。
 - 收付：Cedant Receipt No／Cedant Payment No 有填＝Cedant 方已收付；Reinsurer Receipt No／Reinsurer Payment No. 有填＝再保人方已收付（理賠方向相反）。已收付方建立收付登錄（Accounting Dept. Ref.＝該編號；保費列日期＝Receive Date／Pay Date，理賠列＝Closed Month 月底），標示 Settled before import，不可沖回。全部已收付的列為歷史已對帳／結清；仍有未收付方的列成為可追蹤帳款，已收付方視為匯入前已對帳，未收付方依新系統各再保人規則計算到期日（理賠以 Issue Date of Claim 為理賠建立日，到期日＝其後 15 天、提醒日提前 7 天，與新案相同；未收付理賠缺 Issue Date of Claim 時預覽警告、不能匯入），走一般對帳與收付流程。
 - 匯入列不建立 Case、不能退回草稿；業務資料依 §17.3 更正；保費列與批單列依 Revenue Month 列入 Production 與 Dashboard（2026-11-15，見 §9 起始月）。
-- Accounting 對象名稱（2026-11-13 業主決定）：任何名稱結尾帶「(Facility)」者在 Accounting 一律顯示不含「(Facility)」的名稱（歷史列、未結清列與新案相同，同一公司只有一個對象名稱）；舊資料本身仍保留完整名稱與 Facility／一般付款規則的區分。
+- Accounting 對象名稱（2026-11-13 業主決定）：任何名稱結尾帶「(Facility)」者在 Accounting 一律顯示不含「(Facility)」的名稱（歷史列、未結清列與新案相同，同一公司只有一個對象名稱）；舊資料本身仍保留完整名稱與 Facility／一般付款規則的區分。**AUW（2026-12-02 業主決定）**：Register 的 Reinsurer 填 Lloyd's Underwriter Syndicate No. 0609 AUW (Facility)，Accounting 的收付對象顯示 Howden Specialty Limited（同新系統 AUW 的 Foreign RI Broker，§5.4）；Legacy 明細、Production、Dashboard 仍是 AUW，付款規則照 AUW（月底起算 120 天、Accounting 日期提前 10 天）。Register 寫 Howden 的不會自動當成 AUW，須在 Register 改名後匯入。
 - 從匯入列新增批單／理賠時沿用來源險種（GL 匯入列新增的仍為 CGL；2026-11-11 修正）。
 - R/I Comm. %／Tax %（2026-11-11）：匯入時由 Register 公式「Our Share Premium × 固定比率」讀出（只辨識公式文字，不執行）；直接填數值者以金額 ÷ 承接保費換算；比率 × 承接保費與金額不符或公式無法辨識時預覽警告、不能匯入。理賠不存比率。Legacy 明細顯示；從匯入列新增批單時預帶來源比率（可修改）。舊交易金額仍以 Excel 為準。
 - **匯入台幣取整（2026-11-14）**：Register 的台幣金額匯入時取整數：Net Premium from Cedant 與 Brokerage 各自四捨五入，Net Premium to Reinsurer＝前者 − Brokerage；理賠金額取整。原始 Register 值另存 `amountsOriginal`，原始 Excel 保留。
@@ -606,6 +606,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 | 日期 | 項目 | 備份 | 回復映像標籤 | 驗證摘要 |
 |---|---|---|---|---|
+| 12-02 17:11 | 舊資料 AUW：Accounting 收付對象顯示 Howden Specialty Limited（只換後端 1 檔，無 migration；回復：`~/RI System/legacy-auw-howden-work/rollback.sh 20261202_171133`） | `backups/legacy_auw_howden_20261202_171133/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-legacy-auw-howden-20261202_171133` | 候選映像完整隔離 API 164 組 0 失敗（新測試 legacy_auw_howden 9 項；新測試在舊程式上失敗）、畫面階段 A 62／L 37 通過；部署不改資料 |
 | 12-02 15:44 | 金額輸入及顯示補齊千分位；混合文字欄位保留原文（僅前端，無 migration） | `backups/amount_format_20261202_154407/`（資料庫、原始碼） | `ri-frontend:before-amount-format-20261202_154407` | 候選前端完整隔離畫面回歸 689 項、負數／零／小數及 History 專項通過；沿用相同後端映像 163／163 組隔離 API；正式 12 檔及網站入口核對一致 |
 | 12-02 14:42 | 舊資料：已確認交易可有條件更正（非金額欄位、金額、AE／Sub AE；已收付方不能改金額；已認列月份的業績沖回再列在更正當月；前後端，無 migration；回復：`~/RI System/legacy-edit-fields-work/rollback.sh 20261202_144252`） | `backups/legacy_corrections_20261202_144252/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-legacy-corrections-20261202_144252`／`ri-frontend:before-legacy-corrections-20261202_144252` | 候選映像完整隔離 API 163 組 0 失敗（新測試 legacy_field_corrections 56 項；新測試在舊程式上失敗）、完整畫面回歸 684 項通過（含階段 L Correct Details）；部署不改資料 |
 | 12-02 12:53 | 修正 Word 產生結構及 15 份 System Guides 的開啟相容性；原已保存案件文件不修改（無 migration） | `backups/word_integrity_20261202_125256/`（資料庫、原始碼） | `ri-backend:before-word-integrity-20261202_125256`／`ri-frontend:before-word-integrity-20261202_125256` | 候選映像完整隔離 API 162／162 組、完整畫面回歸通過；70 份樣本及 15 份指南 Open XML 檢查通過，使用者 Word 實測；正式 18 檔逐一核對、首頁及系統檢查通過 |
@@ -732,6 +733,8 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - **資料清理（2026-12-02 第七次，業主要求）**：清空舊資料：交易 378 筆（全部是匯入的已確認列，沒有網頁新增的批單／理賠，也沒有有條件更正過的列）、上傳內部標記 1 筆（Excel 未保留）、MDM Insured 全部 294 筆（新系統目前沒有案子，沒有任何 Insured 被使用）、Legacy 操作紀錄 2 筆（保護暫時移除後原樣補回）；沒有 Finance 審核批次，62 筆匯入時已收付的登錄隨交易刪除。Legacy 原因設定 4 筆保留。先在正式資料副本演練通過。備份 `backups/legacy_clear_20261202_152433`；腳本 `~/RI System/legacy-clear-20261202/`。
 
 ## 近期變更
+
+- 2026-12-02：舊資料 AUW 列在 Accounting 的收付對象改顯示 Howden Specialty Limited（業主 12-02 決定，17:11 部署）；詳情見 §17.1。
 
 - 2026-12-02：正式部署驗證後直接 commit 並推送到 GitHub，交付時回報 commit SHA 和推送結果。
 

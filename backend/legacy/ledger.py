@@ -45,9 +45,14 @@ def detect_rule(name):
 def settlement_name(t):
     """Accounting counterparty name (owner 2026-11-13): any name ending in "(Facility)" is shown
     without it, historical rows included, matching native Cases; the Legacy record keeps the full
-    name and its Facility payment rule."""
+    name and its Facility payment rule.
+    AUW (owner 2026-12-02): the Register names Lloyd's Underwriter Syndicate No. 0609 AUW (Facility)
+    as the reinsurer and Accounting settles with its bound Foreign RI Broker Howden Specialty Limited,
+    as native AUW Cases do (VM-RULES §5.4); Production and Dashboard keep the AUW name."""
     from cases.calc.accounting import strip_facility_tag
+    from cases.manual_reference import AUW_FOREIGN_BROKER, is_auw_reinsurer
     raw=t.data.get('party','')
+    if is_auw_reinsurer(raw): return AUW_FOREIGN_BROKER
     return strip_facility_tag(raw) or raw
 
 
