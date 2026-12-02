@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, apiFetch } from '../api'
 import { can } from '../auth'
 import LegacyEntryEditor from './LegacyEntryEditor.vue'
+import { formatMoneyInput, parseMoneyInput } from '../alpha/format'
 
 const route=useRoute(),loading=ref(false),error=ref(''),rows=ref([]),total=ref(0),q=ref(''),page=ref(1)
 const dialog=ref(false),selected=ref(null),batchOpen=ref(false)
@@ -15,6 +16,7 @@ const deleteTarget=ref(null),deleteReason=ref(''),deleting=ref(false)
 // 2026-12-02 stage 1: correct fields that change neither accounts nor Production (reason required).
 const fixOpen=ref(false),fixForm=ref({}),fixReason=ref(''),fixing=ref(false)
 const MONEY_KEYS=['gross','share','commissionRate','taxRate','brokerage','claim']
+const AMOUNT_KEYS=['gross','brokerage','claim']
 const fixValue=k=>k==='aePct'?Number(fixForm.value[k]):MONEY_KEYS.includes(k)?(fixForm.value[k]==null||String(fixForm.value[k]).trim()===''?'':Number(fixForm.value[k])):String(fixForm.value[k]??'').trim()
 const fixChanged=computed(()=>Object.keys(selected.value?.editableFields||{}).filter(k=>{
   const v=fixValue(k),o=(selected.value?.editableValues||{})[k]
@@ -38,7 +40,8 @@ async function saveFix(){
     fixOpen.value=false;ElMessage.success('Transaction corrected.');await open(selected.value.uid);await load()
   }catch(e){ElMessage.error(e.message)}finally{fixing.value=false}
 }
-const changeText=c=>Object.entries(c||{}).map(([k,v])=>`${(selected.value?.editableFields||{})[k]||k}: ${v.before===''||v.before==null?'—':v.before} → ${v.after===''||v.after==null?'—':v.after}`).join('; ')
+const changeValue=(key,value)=>value===''||value==null?'—':AMOUNT_KEYS.includes(key)?formatMoneyInput(value):value
+const changeText=c=>Object.entries(c||{}).map(([k,v])=>`${(selected.value?.editableFields||{})[k]||k}: ${changeValue(k,v.before)} → ${changeValue(k,v.after)}`).join('; ')
 const entryOpen=ref(false),entry=ref(null),options=ref({people:[],parties:[],rules:[],reasons:[]})
 const amounts=computed(()=>selected.value?.data?.amounts || {})
 const moneyLabels={gross:'100% Premium',premium:'Our Share Premium',commission:'R/I Comm.',tax:'Tax',
@@ -179,7 +182,7 @@ onMounted(async()=>{await load();if(route.query.id)await open(route.query.id)})
           <el-date-picker v-else-if="key==='lossDate'" v-model="fixForm[key]" value-format="YYYY-MM-DD"/>
           <el-select v-else-if="key==='aePct'" v-model="fixForm[key]"><el-option label="100 (no Sub AE)" :value="100"/><el-option label="70 / 30" :value="70"/><el-option label="40 / 60" :value="40"/></el-select>
           <el-select v-else-if="key==='ae'||key==='subAe'" v-model="fixForm[key]" filterable :clearable="key==='subAe'"><el-option v-for="p in options.people||[]" :key="p.id" :label="p.name" :value="p.name"/></el-select>
-          <el-input-number v-else-if="MONEY_KEYS.includes(key)" v-model="fixForm[key]" :controls="false"/>
+          <el-input-number v-else-if="MONEY_KEYS.includes(key)" v-model="fixForm[key]" :formatter="AMOUNT_KEYS.includes(key) ? formatMoneyInput : undefined" :parser="AMOUNT_KEYS.includes(key) ? parseMoneyInput : undefined" :controls="false"/>
           <el-input v-else v-model="fixForm[key]" :type="['remark','brokerageNote','claimNote','causeOfLoss'].includes(key)?'textarea':'text'"/>
         </el-form-item>
         <el-form-item label="Reason for Correction" required><el-input v-model="fixReason" type="textarea" maxlength="500" show-word-limit/></el-form-item>

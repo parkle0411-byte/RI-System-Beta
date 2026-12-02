@@ -2,6 +2,7 @@
 import { watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import DraftNumber from './DraftNumber.vue'
+import { formatMoneyInput, parseMoneyInput } from '../alpha/format'
 import { clientKey } from '../alpha/constants'
 import { orderedRecallRows, RECALL_CURRENCIES, initialRecall } from '../alpha/productRecall'
 const props = defineProps({ payload: { type: Object, required: true }, relaxed: Boolean })
@@ -40,14 +41,14 @@ async function remove(group, row) {
         <el-checkbox :model-value="row.selected" @update:model-value="toggleFixed(row, $event)">{{ row.name }}</el-checkbox>
         <template v-if="group === 'losses' && row.selected">
           <el-select v-model="row.currency" placeholder="Currency" @change="row.currencyAuto = false"><el-option v-for="currency in RECALL_CURRENCIES" :key="currency" :label="currency" :value="currency" /></el-select>
-          <DraftNumber v-model="row.amount" :relaxed="relaxed" :min="0" :controls="false" />
+          <DraftNumber v-model="row.amount" :relaxed="relaxed" :formatter="formatMoneyInput" :parser="parseMoneyInput" :min="0" :controls="false" />
         </template>
       </div>
       <div class="repeat-row"><el-checkbox :model-value="otherChecked(group)" @update:model-value="toggleOther(group, $event)">Other</el-checkbox></div>
       <template v-if="otherChecked(group)">
         <div v-for="row in payload.productRecall[group].filter(r => !r.fixed)" :key="row.id" class="repeat-row">
           <el-input v-model="row.name" maxlength="240" placeholder="Item name" @blur="row.name = row.name.trim()" />
-          <template v-if="group === 'losses'"><el-select v-model="row.currency" placeholder="Currency" @change="row.currencyAuto = false"><el-option v-for="currency in RECALL_CURRENCIES" :key="currency" :label="currency" :value="currency" /></el-select><DraftNumber v-model="row.amount" :relaxed="relaxed" :min="0" :controls="false" /></template>
+          <template v-if="group === 'losses'"><el-select v-model="row.currency" placeholder="Currency" @change="row.currencyAuto = false"><el-option v-for="currency in RECALL_CURRENCIES" :key="currency" :label="currency" :value="currency" /></el-select><DraftNumber v-model="row.amount" :relaxed="relaxed" :formatter="formatMoneyInput" :parser="parseMoneyInput" :min="0" :controls="false" /></template>
           <el-button text type="danger" @click="remove(group, row)">Remove</el-button>
         </div>
         <el-button @click="add(group)">Add item</el-button>

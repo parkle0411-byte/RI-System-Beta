@@ -605,6 +605,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 | 日期 | 項目 | 備份 | 回復映像標籤 | 驗證摘要 |
 |---|---|---|---|---|
+| 12-02 15:44 | 金額輸入及顯示補齊千分位；混合文字欄位保留原文（僅前端，無 migration） | `backups/amount_format_20261202_154407/`（資料庫、原始碼） | `ri-frontend:before-amount-format-20261202_154407` | 候選前端完整隔離畫面回歸 689 項、負數／零／小數及 History 專項通過；沿用相同後端映像 163／163 組隔離 API；正式 12 檔及網站入口核對一致 |
 | 12-02 14:42 | 舊資料：已確認交易可有條件更正（非金額欄位、金額、AE／Sub AE；已收付方不能改金額；已認列月份的業績沖回再列在更正當月；前後端，無 migration；回復：`~/RI System/legacy-edit-fields-work/rollback.sh 20261202_144252`） | `backups/legacy_corrections_20261202_144252/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-legacy-corrections-20261202_144252`／`ri-frontend:before-legacy-corrections-20261202_144252` | 候選映像完整隔離 API 163 組 0 失敗（新測試 legacy_field_corrections 56 項；新測試在舊程式上失敗）、完整畫面回歸 684 項通過（含階段 L Correct Details）；部署不改資料 |
 | 12-02 12:53 | 修正 Word 產生結構及 15 份 System Guides 的開啟相容性；原已保存案件文件不修改（無 migration） | `backups/word_integrity_20261202_125256/`（資料庫、原始碼） | `ri-backend:before-word-integrity-20261202_125256`／`ri-frontend:before-word-integrity-20261202_125256` | 候選映像完整隔離 API 162／162 組、完整畫面回歸通過；70 份樣本及 15 份指南 Open XML 檢查通過，使用者 Word 實測；正式 18 檔逐一核對、首頁及系統檢查通過 |
 | 12-01 16:42 | 理賠操作移至 useCaseClaims；Electronic Equipment 固定 Type 與保障檢查共用（只換前端，無 migration；回復：`backups/case_claims_equipment_cleanup_20261201_164222/rollback.sh`） | `backups/case_claims_equipment_cleanup_20261201_164222/`（資料庫、原始碼） | `ri-frontend:before-case-claims-equipment-20261201_164222` | 162 組隔離 API、完整畫面回歸、相同輸入 367 次結果一致；正式 207 個靜態檔逐檔一致 |
@@ -730,6 +731,8 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - **資料清理（2026-12-02 第七次，業主要求）**：清空舊資料：交易 378 筆（全部是匯入的已確認列，沒有網頁新增的批單／理賠，也沒有有條件更正過的列）、上傳內部標記 1 筆（Excel 未保留）、MDM Insured 全部 294 筆（新系統目前沒有案子，沒有任何 Insured 被使用）、Legacy 操作紀錄 2 筆（保護暫時移除後原樣補回）；沒有 Finance 審核批次，62 筆匯入時已收付的登錄隨交易刪除。Legacy 原因設定 4 筆保留。先在正式資料副本演練通過。備份 `backups/legacy_clear_20261202_152433`；腳本 `~/RI System/legacy-clear-20261202/`。
 
 ## 近期變更
+
+- 2026-12-02：金額專用欄位統一加入千分位，保留金額計算與自由文字原文。
 
 - 2026-12-02：已確認的舊交易可有條件更正（業主 12-02 決定，14:42 部署；回復：`~/RI System/legacy-edit-fields-work/rollback.sh 20261202_144252`）：詳情見 §17.3。
 

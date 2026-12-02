@@ -2,7 +2,7 @@
 // 案件 History 分頁（2026-11-27 業主決定）：Announce 之後的事件，案件修改列出欄位的修改前／後。唯讀。
 import { onMounted, ref, watch } from 'vue'
 import { apiFetch } from '../api'
-import { formatDateTime } from '../alpha/format'
+import { formatDateTime, formatMoneyInput } from '../alpha/format'
 
 const props = defineProps({ caseUid: { type: String, required: true }, rowVersion: { type: Number, default: 0 } })
 const loading = ref(false), error = ref(''), events = ref([]), announced = ref(true), truncated = ref(false), loaded = ref(false)
@@ -32,9 +32,12 @@ onMounted(load)
 
 // 只差空格或換行的修改很難用眼睛看出來：標示出來，並把不同的那一段畫上底色
 const spacingOnly = change => change.before !== null && change.after !== null && change.before.replace(/\s/g, '') === change.after.replace(/\s/g, '')
+const amountFields = new Set(['Amount', 'Loss Amount', 'Claim Amount', 'Claim Amount (Our Share)', 'Outstanding Reserve', 'Limit of Liability', 'Limit of Indemnity', 'Aggregate Limit', 'Underlying Amount', '100% Premium', '100% Premium Adjustment', 'Premium', 'Brokerage Amount', 'Brokerage'])
 function parts(change, side) {
   const value = change[side]
   if (value === null || value === undefined) return [{ text: '—', mark: false }]
+  const field = change.field.split(' › ').at(-1)
+  if (amountFields.has(field) && /^-?\d+(?:\.\d+)?$/.test(value)) return [{ text: formatMoneyInput(value), mark: false }]
   const other = change[side === 'before' ? 'after' : 'before']
   const spacing = spacingOnly(change)
   // 短的值整格看得清楚；長文字或只差空白時才標出不同的段落

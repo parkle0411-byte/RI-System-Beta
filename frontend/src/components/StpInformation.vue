@@ -3,6 +3,7 @@ import { ALL_CURRENCIES } from '../alpha/currencies'
 import { computed } from 'vue'
 import DraftNumber from './DraftNumber.vue'
 import { sumStpAmounts } from '../alpha/stp'
+import { formatMoneyInput, parseMoneyInput } from '../alpha/format'
 const props = defineProps({ payload: { type: Object, required: true }, relaxed: Boolean })
 const currencies = ALL_CURRENCIES   // 2026-11-18: TWD + 15 currencies
 const hubs = computed(() => props.payload.stpHubs || [])
@@ -41,7 +42,7 @@ const totals = computed(() => turnover.value.reduce((acc, row) => {
         <span>{{ index + 1 }}.</span>
         <el-input v-if="payload.stpTurnoverMode === 'companies'" v-model="row.company" maxlength="240" placeholder="Company name *" />
         <el-select v-model="row.currency" placeholder="Currency *"><el-option v-for="c in currencies" :key="c" :label="c" :value="c" /></el-select>
-        <DraftNumber :relaxed="relaxed" v-model="row.amount" :min="0" :controls="false" placeholder="Amount > 0 *" />
+        <DraftNumber :relaxed="relaxed" v-model="row.amount" :formatter="formatMoneyInput" :parser="parseMoneyInput" :min="0" :controls="false" placeholder="Amount > 0 *" />
         <el-button @click="move(payload.stpTurnover,index,-1)" :disabled="index === 0" aria-label="Move up">↑</el-button>
         <el-button @click="move(payload.stpTurnover,index,1)" :disabled="index === turnover.length - 1" aria-label="Move down">↓</el-button>
         <el-button text type="danger" @click="payload.stpTurnover.splice(index,1)">Remove</el-button>
@@ -56,7 +57,7 @@ const totals = computed(() => turnover.value.reduce((acc, row) => {
         <el-input v-model="row.name" maxlength="240" placeholder="Location name *" />
         <el-input v-model="row.address" maxlength="500" type="textarea" placeholder="Full address *" />
         <el-select v-model="row.currency" placeholder="Currency *"><el-option v-for="c in currencies" :key="c" :label="c" :value="c" /></el-select>
-        <DraftNumber :relaxed="relaxed" v-model="row.amount" :min="0" :controls="false" placeholder="Insured amount > 0 *" />
+        <DraftNumber :relaxed="relaxed" v-model="row.amount" :formatter="formatMoneyInput" :parser="parseMoneyInput" :min="0" :controls="false" placeholder="Insured amount > 0 *" />
         <el-button text type="danger" @click="payload.stpHubs.splice(index,1)">Remove</el-button>
       </div>
       <el-button @click="addHub">+ Add location</el-button>

@@ -3,6 +3,7 @@ import { ALL_CURRENCIES } from '../alpha/currencies'
 import {computed,ref,watch} from 'vue'
 import {api} from '../api'
 import {premiumMoney} from '../alpha/lib/accounting'
+import { formatMoneyInput, parseMoneyInput } from '../alpha/format'
 const props=defineProps({transaction:Object,options:Object})
 const emit=defineEmits(['saved','close','delete'])
 const current=ref(null),form=ref({}),busy=ref(false),error=ref('')
@@ -51,17 +52,17 @@ async function save(confirm=false){
    <el-form-item label="Loss No." required><el-input v-model="form.lossNo" maxlength="160"/></el-form-item>
    <el-form-item label="Cause of Loss"><el-input v-model="form.causeOfLoss" type="textarea" maxlength="2000"/></el-form-item>
    <el-form-item label="DOL" required><el-date-picker v-model="form.lossDate" value-format="YYYY-MM-DD"/></el-form-item>
-   <el-form-item label="Claim Amount (Our Share)" required><el-input-number v-model="form.claim" :controls="false"/><small>{{form.currency==='TWD'?'TWD: whole numbers only':'At most two decimal places'}}</small></el-form-item>
+   <el-form-item label="Claim Amount (Our Share)" required><el-input-number v-model="form.claim" :formatter="formatMoneyInput" :parser="parseMoneyInput" :controls="false"/><small>{{form.currency==='TWD'?'TWD: whole numbers only':'At most two decimal places'}}</small></el-form-item>
    <el-form-item label="Negative Claim Reason" :required="Number(form.claim)<0"><el-input v-model="form.claimReason" type="textarea"/></el-form-item>
    <el-form-item label="Note for Claim"><el-input v-model="form.claimNote" type="textarea"/></el-form-item>
   </template>
   <template v-else>
    <el-form-item label="Endorsement No." required><el-input v-model="form.endorsementNo"/></el-form-item>
-   <el-form-item label="100% Premium (This Endorsement Adjustment)" required><el-input-number v-model="form.gross" :controls="false"/></el-form-item>
+   <el-form-item label="100% Premium (This Endorsement Adjustment)" required><el-input-number v-model="form.gross" :formatter="formatMoneyInput" :parser="parseMoneyInput" :controls="false"/></el-form-item>
    <el-form-item label="Share (%)"><el-input-number v-model="form.share" :controls="false" :disabled="locked('share')"/><small v-if="locked('share')">{{lockNote}}</small></el-form-item>
    <el-form-item label="R/I Commission (%)" required><el-input-number v-model="form.commissionRate" :controls="false"/></el-form-item>
    <el-form-item label="Tax (%)" required><el-input-number v-model="form.taxRate" :controls="false"/></el-form-item>
-   <el-form-item label="Brokerage Amount (Original Currency)" required><el-input-number v-model="form.brokerage" :controls="false"/></el-form-item>
+   <el-form-item label="Brokerage Amount (Original Currency)" required><el-input-number v-model="form.brokerage" :formatter="formatMoneyInput" :parser="parseMoneyInput" :controls="false"/></el-form-item>
    <el-form-item label="Note for Bkg." :required="brokerageNoteRequired"><el-input v-model="form.brokerageNote" type="textarea"/></el-form-item>
    <el-form-item label="Revenue Month (automatic)"><el-input :model-value="current.projectedRevenueMonth||'Set on confirmation'" disabled/><small>Later of the effective month and the confirmation month; a closed month moves to the first open month.</small></el-form-item>
    <el-form-item label="Endorsement Over 5 Years After Expiry — Reason" :required="overFiveYears"><el-select v-model="form.oldReason" clearable><el-option v-for="r in options.reasons.filter(r=>r.active!==false)" :key="r.code" :label="r.label" :value="r.code"/></el-select></el-form-item>

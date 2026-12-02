@@ -1,7 +1,7 @@
 <script setup>
 import { overseaDates, overseaPeriods } from '../alpha/oversea'
 import { RICaseCalculations } from '../alpha/caseCalculations'
-import { formatMoney, formatPolicyPeriod } from '../alpha/format'
+import { formatMoney, formatMoneyInput, formatPolicyPeriod } from '../alpha/format'
 defineProps({payload:{type:Object,required:true}})
 </script>
 <template><section class="overview-card" data-testid="oversea-business-summary"><h2>Oversea Business</h2><dl class="overview-kv"><dt>New / Renew</dt><dd>{{ payload.newOrRenew || 'New' }}</dd>
@@ -13,7 +13,7 @@ defineProps({payload:{type:Object,required:true}})
 <dt>100% Premium</dt><dd>{{ payload.currency }} {{ formatMoney(payload.originalPremium,payload.currency) }}</dd>
 <template v-if="payload.parentTwRef && payload.premiumAdjustment != null"><dt>100% Premium Adjustment</dt><dd>{{ payload.currency }} {{ formatMoney(payload.premiumAdjustment,payload.currency) }}</dd></template>
 <dt>Share (%)</dt><dd>{{ payload.reinsurers?.[0]?.sharePct ?? '—' }}</dd>
-<dt>Brokerage</dt><dd>{{ payload.reinsurers?.[0]?.brokerageAmount ?? '—' }}</dd>
+<dt>Brokerage</dt><dd>{{ payload.reinsurers?.[0]?.brokerageAmount == null ? '—' : formatMoneyInput(payload.reinsurers[0].brokerageAmount) }}</dd>
 <dt>Reinsurance Broker</dt><dd>{{ payload.reinsurers?.[0]?.name || '—' }}</dd>
 <dt>Cedant</dt><dd>{{ payload.reinsured || '—' }}</dd>
 <dt v-if="!payload.installmentEnabled">Performance Month</dt><dd v-if="!payload.installmentEnabled">{{ payload.performanceMonth ?? (payload.receiptPaymentDate || '').slice(0,7) }}</dd>

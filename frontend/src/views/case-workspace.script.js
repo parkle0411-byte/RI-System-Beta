@@ -186,7 +186,7 @@ export function useCaseWorkspace() {
     if (value === old) return
     if (cglXolScope(draft) && old && value) {
       const entries = []
-      const add = (label, amount) => { if (amount !== null && amount !== undefined && String(amount).trim() !== '') entries.push(`${label}: ${old} ${amount}`) }
+      const add = (label, amount) => { if (amount !== null && amount !== undefined && String(amount).trim() !== '') entries.push(`${label}: ${old} ${formatMoneyInput(amount)}`) }
       add('Limit of Indemnity', draft.limitOfLiability); add('Underlying Limits', draft.cglXol?.underlyingAmount)
       ;(draft.cglXol?.sublimits || []).forEach((r,i)=>add(`Sub-Limit ${i+1}`,r.amount))
       for(const kind of ['Deductible','Self-Insured Retention']) add(kind,draft.cglXol?.retentions?.[kind]?.amount)
