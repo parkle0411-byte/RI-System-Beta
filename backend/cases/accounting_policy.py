@@ -22,7 +22,7 @@ def normalized(name):
     # 2026-10-29 效能：同一個名稱只整理一次（純字串函式，結果不變）
     return _normalized_text(str(name or ''))
 
-_FACILITY_KEYS = frozenset(_normalized_text(n) for n in FACILITIES)
+_FACILITY_KEYS = frozenset(_normalized_text(n) for n in (*FACILITIES, 'Swiss Re Asia Pte. Ltd. (Facility)'))
 
 def facility(name):
     return normalized(name) in _FACILITY_KEYS

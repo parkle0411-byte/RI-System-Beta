@@ -278,6 +278,8 @@ class CasesView(NoStoreMixin, APIView):
             body['case'] = promote(financial_input(body['case']))
             from .facility_rules import prepare_new_draft
             body['case'] = prepare_new_draft(body['case'])
+            from .swiss_cgl import select_renewal_name
+            select_renewal_name(body['case'])
         incomplete = body.get('incompleteDraft') is True
         if incomplete and not draft_input.scope(body.get('case')):
             return _error(400, 'incomplete_draft_scope', 'Incomplete drafts require Property or CGL Quota Share with ordinary reinsurers.')
@@ -295,6 +297,7 @@ class CasesView(NoStoreMixin, APIView):
             return _error(400, 'invalid_draft_key', 'Draft retry key is invalid.')
         case_uid = uuid.uuid5(uuid.NAMESPACE_URL, f'ri-draft:{person.pk}:{draft_key}') if draft_key else uuid.uuid4()
         payload = normalized["value"]
+        payload['swissCglNamePolicy'] = 'effective-date-2027-v1'
         from .property_original import VERSION, VERSION_KEY, ordinary
         if property_scope(payload) and ordinary(payload):payload[VERSION_KEY]=VERSION
         adopt(payload)
@@ -470,6 +473,9 @@ class CasesView(NoStoreMixin, APIView):
             if current.status == 'draft' and not current.tw_ref and current.case_kind != 'endorsement':
                 from .facility_rules import prepare_new_draft
                 candidate = prepare_new_draft(candidate, previous=current.payload)
+                if (current.payload or {}).get('swissCglNamePolicy') == 'effective-date-2027-v1':
+                    from .swiss_cgl import select_renewal_name
+                    select_renewal_name(candidate)
             from .oversea import enabled as oversea_enabled
             if oversea_enabled(current.payload) and not (current.payload or {}).get("installmentEnabled") and "performanceMonth" not in (current.payload or {}) and "performanceMonth" not in candidate:
                 candidate["performanceMonth"] = str((current.payload or {}).get("receiptPaymentDate") or "")[:7]
@@ -495,6 +501,8 @@ class CasesView(NoStoreMixin, APIView):
             if normalized["errors"]:
                 return _error(400, "validation_failed", normalized["errors"][0], errors=normalized["errors"])
             payload = normalized["value"]
+            if (current.payload or {}).get('swissCglNamePolicy') == 'effective-date-2027-v1':
+                payload['swissCglNamePolicy'] = 'effective-date-2027-v1'
             if endorsement_context:
                 apply_fixed(payload, endorsement_context)
                 payload["manualTwRef"] = (current.payload or {}).get("manualTwRef") or ""

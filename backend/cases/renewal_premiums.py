@@ -142,8 +142,21 @@ def calculation_issues(basis, values):
     return issues
 
 
+def _retarget_swiss_cgl_basis(p, basis):
+    from .swiss_cgl import SWISS_NAMES
+    if str(p.get('classOfBusiness') or '').strip().casefold() != 'commercial general liability':
+        return
+    valid = {_name_key(name) for name in SWISS_NAMES}
+    names = basis.get('names') or []
+    for i, row in enumerate(p.get('reinsurers') or []):
+        name = _name_key(row.get('name')) if isinstance(row, dict) else ''
+        if i < len(names) and names[i] in valid and name in valid:
+            names[i] = name
+
+
 def seed_renewal_premiums(p, root_payload, endorsements, latest_payload):
     basis = build_renewal_basis(root_payload, endorsements, latest_payload)
+    _retarget_swiss_cgl_basis(p, basis)
     values = projected_amounts(p, basis)
     basis['auto'] = values
     p['renewalPremiumBasis'] = basis
@@ -156,6 +169,7 @@ def seed_renewal_premiums(p, root_payload, endorsements, latest_payload):
 
 def refresh_renewal_premiums(p, stored, submitted):
     basis = copy.deepcopy(stored['renewalPremiumBasis'])
+    _retarget_swiss_cgl_basis(p, basis)
     values = projected_amounts(p, basis)
     manual = set(basis.get('manual') or [])
     manual.update(k for k in (submitted.get('renewalPremiumManual') or []) if k in values)

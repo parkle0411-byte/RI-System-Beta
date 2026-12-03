@@ -234,4 +234,9 @@ case " ${PHASES:-A H R B0 B K C D E F G P1 P2 O L X I Y Z M U V RD FD} " in *" F
   docker run --rm --network ri-uitest_ut --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PWD/qa/ui:/ui" -w /ui ri-ui-playwright:1.56.0 python3 facility_end_to_end.py || STATUS=1
 esac
+# SG: Swiss CGL HK/SG policy-date transition and editable draft.
+case " ${PHASES:-A H R B0 B K C D E F G P1 P2 O L X I Y Z M U V RD FD SG} " in *" SG "*)
+  docker exec -i ri-ut-backend python manage.py shell < qa/ui/swiss_sg_seed.py || STATUS=1
+  docker run --rm --network ri-uitest_ut --user "$(id -u):$(id -g)" -e XDG_CONFIG_HOME=/tmp/ri-swiss-sg-config -e XDG_CACHE_HOME=/tmp/ri-swiss-sg-cache -v "$PWD/qa/ui:/ui" -w /ui ri-ui-playwright:1.56.0 python3 swiss_sg_ui.py || STATUS=1
+esac
 exit $STATUS

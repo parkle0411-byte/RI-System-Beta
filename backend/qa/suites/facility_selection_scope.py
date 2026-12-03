@@ -22,9 +22,9 @@ for name,label,allowed in RULES:
  check(label+' ordinary identity outside restriction',not selection_issues(sample(name.replace(' (Facility)',''),'Marine Cargo')))
 check('Malformed payload and unrelated names remain safe',all(not selection_issues(p) for p in [None,[],{},dict(reinsurers=[None,True,{'name':'Ordinary (Facility)'}])]))
 p=sample('Ordinary RI','Marine Cargo');p['reinsurers']=[{'name':r[0]} for r in RULES]
-check('Mixed placement reports all five offending rows',[i['field'] for i in selection_issues(p)]==[f'reinsurers.{i}.name' for i in range(5)])
+check('Mixed placement reports all five offending rows',[i['field'] for i in selection_issues(p)]==[f'reinsurers.{i}.name' for i in range(len(RULES))])
 p['classOfBusiness']='Commercial General Liability';check('CGL allows Swiss but rejects four other rows',len(selection_issues(p))==4)
-p['classOfBusiness']='Property';check('Property allows all five together',not selection_issues(p))
+p['classOfBusiness']='Property';check('Property rejects only the Singapore CGL Facility',[i['field'] for i in selection_issues(p)]==[f'reinsurers.{len(RULES)-1}.name'])
 try:
  with transaction.atomic():
   sales=account(person('sales','reinsurance'),'facilityscope')

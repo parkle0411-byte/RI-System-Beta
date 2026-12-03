@@ -122,7 +122,8 @@ VM（`/opt/ri-system`）是再保部系統的**正式系統與唯一規格**。�
 | Allianz Global Corporate & Specialty SE, Hong Kong Branch (Facility) | 只有 Property | QS／XOL |
 | Great American Insurance Company, Singapore Branch (Facility) | 只有 Property | QS／XOL |
 | QBE Hongkong & Shanghai Insurance Limited (Facility) | 只有 Property | QS／XOL |
-| Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility) | Property 或 Commercial General Liability | **CGL 只能 QS** |
+| Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility) | Property／Electronic Equipment；切換前 CGL | QS／XOL（Electronic Equipment 僅 QS） |
+| Swiss Re Asia Pte. Ltd. (Facility) | 切換後 Commercial General Liability | QS／XOL |
 
 - 選單隱藏不相容組合；已選該 Facility 時，切換或清空 Class／Structure 會被擋下並提示先移除再保人（資料保留）。
 - 後端在新增／編輯、自動儲存、Review／Announce、續保／批單、文件授權、付款天數補填都檢查，無法用 API 繞過；拒絕時不改案件與版本。舊的不相容案件可檢視並修正。
@@ -248,6 +249,8 @@ VM（`/opt/ri-system`）是再保部系統的**正式系統與唯一規格**。�
 - 純 Facility 不提供 Placing Slip。
 - Facility 的付款、提醒、Broker 說明集中在「查看 Facility 規則」視窗，只列本案適用規則。
 
+- **Swiss CGL 名稱切換（2026-12-03 業主決定）**：新原單及續保依該保單 Effective Date：2027-01-01（含）後使用 Swiss Re Asia Pte. Ltd. (Facility)，之前使用 Hong Kong Branch；新草稿修改生效日跨界時同步切換。批單沿用來源名稱；既有案件及已產生文件、帳務不批次改寫。舊資料匯入保留 Register 的 HK／SG 名稱；兩名稱套用相同 Swiss CGL 規則，Accounting 收付對象分開；Property 繼續使用 Hong Kong Branch。
+
 ### 5.4 AUW（0609 AUW Facility）專屬
 - Foreign RI Broker 自動帶入 Howden Specialty Limited 並鎖定；改成非 AUW 時清空 Howden、Deductions、Tax、付款天數。
 - Deductions 預設 10%（可改，含 0%，Announce 前必填）；Reinsurer Tax 固定 0% 並鎖定；付款天數固定 120（月底起算，見 §8.2）。
@@ -313,7 +316,7 @@ VM（`/opt/ri-system`）是再保部系統的**正式系統與唯一規格**。�
   - 整件 Reverse：沖回 `-RVS{輪次}`、重建 `-V{輪次}`（例 `TWPF2601001-R1-I2-T1-V1`）。
   - 財會更正（已關帳月份）：同一次更正共用次數，沖回 `{原編號}-ADJ{次數}-OLD`、新帳 `{原編號}-ADJ{次數}`（例 第 2 次更正：`-R1-T1-ADJ2-OLD` 沖回 `-R1-T1-ADJ1`，新帳 `-R1-T1-ADJ2`）。
   - 不寫轉換程式：上線時新系統案件須已重置（部署前檢查沒有舊寫法帳款）。舊資料的寫法不變（`LTX-…-T{n}`、`LTX-…-C1-T{n}`）；更早期的 TX／CLM 原樣保存，畫面以新寫法顯示。
-- 所有具名再保人都依本節建帳（2026-11-13）：名稱含 Facility／PWS 但不在五家清單者照一般再保人規則，Announce 建帳、逐步取位；不再有「Production 關帳才建帳」的路徑。
+- 所有具名再保人都依本節建帳（2026-11-13）：名稱含 Facility／PWS 但不在指定 Facility 名單者照一般再保人規則，Announce 建帳、逐步取位；不再有「Production 關帳才建帳」的路徑。
 - 批單的 Production 月份與帳款基準 L＝批改生效日與實際 Announce 台灣日期較晚者（已關帳則順延第一個未關帳月）。
 
 ### 8.2 到期日與畫面提醒日
@@ -447,7 +450,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - 角色權限以 `backend/ri_system/authz.py` 為準。重點：
   - **President**（Board of Directors 部門，目前 David Kao）：全部唯讀（Dashboard、全部案件含他人草稿、MDM、Production、Accounting、FX、全部人員）；**看不到文件區**；不能新增人員或帳號；所有部門都可選 President 當 Supervisor。
   - **Finance Staff／Finance Manager**：可看全部案件明細、流程、理賠，無案件寫入或文件權限；財務操作見 §8.3、§9。
-  - **Reinsurance Staff 的 Accounting（2026-11-19 業主決定）**：其他帳款唯讀；**收付對象是 Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility) 或 Allianz Global Corporate & Specialty SE, Hong Kong Branch (Facility)** 的帳款——應付（保費等）與應收（退保保費、理賠款；同日稍晚業主擴大）都算，新系統與舊資料皆適用，以帳款自己的再保人判斷——可在 Unreconciled Mark reviewed；不能登錄收付款、沖回、Swiss statement reference 或理賠追蹤；只能取消自己做的審核（權限 `accounting.review.facility_accounts`）。T1（Cedant）、T3、付給 Cedant 的理賠及其他再保人仍只有 Finance。General Manager 不適用。
+  - **Reinsurance Staff 的 Accounting（2026-11-19 業主決定）**：其他帳款唯讀；**收付對象是 Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility)、Swiss Re Asia Pte. Ltd. (Facility) 或 Allianz Global Corporate & Specialty SE, Hong Kong Branch (Facility)** 的帳款——應付（保費等）與應收（退保保費、理賠款；同日稍晚業主擴大）都算，新系統與舊資料皆適用，以帳款自己的再保人判斷——可在 Unreconciled Mark reviewed；不能登錄收付款、沖回、Swiss statement reference 或理賠追蹤；只能取消自己做的審核（權限 `accounting.review.facility_accounts`）。T1（Cedant）、T3、付給 Cedant 的理賠及其他再保人仍只有 Finance。General Manager 不適用。
   - **Read-only Supervisor（legacy_supervisor）**：舊案專區、Accounting、Production、全部新系統案件、Dashboard、MDM、FX 唯讀；不因 Supervisor 指派取得人員或帳號建立權限。
   - **Case Viewer**：不能看 Insured Master（選單隱藏，API 403）。
   - **主管**（有人把他設為 Supervisor 即成立）：可看本人及同部門直屬下屬，可新增同部門下屬（角色固定：再保部 sales、財務部 accounting、其他 viewer）並為一般角色直屬下屬建立帳號；不能改既有人員。
@@ -607,6 +610,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 | 日期 | 項目 | 備份 | 回復映像標籤 | 驗證摘要 |
 |---|---|---|---|---|
+| 12-03 | Swiss CGL HK／SG 名稱依 2027-01-01 生效日切換；收付對象分開 | `backups/swiss_cgl_sg_20261203_141020` | `ri-backend:before-swiss-cgl-sg-20261203_141020`／`ri-frontend:before-swiss-cgl-sg-20261203_141020` | 候選版 165 組 API、完整畫面及 SG 專項；無 migration、不批次改寫資料 |
 | 12-03 11:24 | 使用者回饋層（送出中按鈕、白話錯誤訊息、視窗 × 未儲存提醒、載入失敗 Retry、記住篩選與排序、TW Ref 複製鈕、取消審核影響確認；只換前端，無 migration、不改資料；回復：`~/RI System/feedback-work/rollback.sh 20261203_112413`） | `backups/feedback_20261203_112413/`（部署前 DB 及被覆蓋原始碼） | `ri-frontend:before-feedback-20261203_112413` | 候選映像 `ri-frontend:feedback-candidate`（048feb643d9e）與後端 `ri-backend:local`；全部畫面測試 0 項失敗、711 項 PASS（含新增 FB 27 項、L 37/37、Facility 帳務審核 18 項）；首輪全跑抓到 Esc 誤攔下拉與取消審核多一步確認使 B／K／L／Facility 測試失敗，已改為只攔 ×、更新 Facility 測試後重跑全過；後端映像未改故未跑 API 測試組；部署後前端容器為測過映像、後端未動、80／8080 回 200、/health/ 回 401、原始碼與建置內容逐檔一致 |
 | 12-03 10:27 | 舊資料未結案理賠：已收付方無 Closed Month 時用收付編號年月月底（只換後端 importer.py＋測試，無 migration；回復：`~/RI System/legacy-claim-refdate-work/rollback.sh 20261203_102743`） | `backups/legacy_claim_refdate_20261203_102743/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-legacy-claim-refdate-20261203_102743` | API 全部 164 套件通過（legacy_import_web 111、legacy_finance 247、legacy_auw_howden 9）；新測試在舊程式上失敗；畫面 A＋L 99 PASS、0 FAIL；部署不改資料 |
 | 12-03 09:11 | Cover Note Original Conditions／Exclusions 各區獨立從 1 編號，生成時去除每行原有序號（僅前端；Case 原文及 Placing Slip 不變） | `backups/cover_numbering_20261203_091118/`（資料庫、原始碼、原維運紀錄） | `ri-frontend:before-cover-numbering-20261203_091118` | 隔離畫面回歸 684 項通過、相同後端映像既有完整 API 164／164、九種 Cover Note 變體與 18 份 DOCX 結構檢查通過；使用者以 Word 實測、正式來源與網站提供程式核對一致 |
@@ -909,3 +913,5 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - Cover Note、Placing Slip 和 Property QS 流程依確認規則處理；無資料庫 migration。部署前備份位於 `backups/property_xol_20261129_155432/`。
 
 - 2026-11-30：部署 Oversea New／Renew 與關聯續保；不批次修改舊案。
+
+- 2026-12-03：依業主確認部署 Swiss CGL HK／SG 名稱切換，依原單／續保生效日 2027-01-01 判斷，批單與舊資料保留來源名稱，收付對象分開。

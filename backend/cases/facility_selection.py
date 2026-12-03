@@ -4,9 +4,9 @@ Selection scope is independent of accounting scope. Existing cases are never
 rewritten; invalid combinations must be corrected before a new case write.
 """
 import re
-from .swiss_cgl import SWISS_NAME
+from .swiss_cgl import SWISS_NAME, SWISS_SINGAPORE_NAME
 
-RULES = (("Lloyd's Underwriter Syndicate No. 0609 AUW (Facility)", 'AUW Facility', ('Property',)), ('Allianz Global Corporate & Specialty SE, Hong Kong Branch (Facility)', 'Allianz Facility', ('Property',)), ('Great American Insurance Company, Singapore Branch (Facility)', 'Great American Facility', ('Property',)), ('QBE Hongkong & Shanghai Insurance Limited (Facility)', 'QBE Facility', ('Property',)), ('Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility)', 'Swiss Re Asia Facility', ('Property', 'Commercial General Liability')))
+RULES = (("Lloyd's Underwriter Syndicate No. 0609 AUW (Facility)", 'AUW Facility', ('Property',)), ('Allianz Global Corporate & Specialty SE, Hong Kong Branch (Facility)', 'Allianz Facility', ('Property',)), ('Great American Insurance Company, Singapore Branch (Facility)', 'Great American Facility', ('Property',)), ('QBE Hongkong & Shanghai Insurance Limited (Facility)', 'QBE Facility', ('Property',)), ('Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility)', 'Swiss Re Asia Facility', ('Property', 'Commercial General Liability')), (SWISS_SINGAPORE_NAME, 'Swiss Re Singapore Facility', ('Commercial General Liability',)))
 
 
 def selection_issues(payload):
@@ -36,7 +36,7 @@ def selection_issues(payload):
                 issues.append({"field": f"reinsurers.{index}.name",
                                "label": f"Reinsurer {index + 1}: {label} is available only for {' or '.join(allowed)}."})
                 break
-            if name == target.casefold() and target == SWISS_NAME and klass == 'commercial general liability' and structure not in ('QS', 'XOL'):
+            if name == target.casefold() and target in (SWISS_NAME, SWISS_SINGAPORE_NAME) and klass == 'commercial general liability' and structure not in ('QS', 'XOL'):
                 issues.append({"field": "reinsuranceStructure",
                                "label": f"Reinsurer {index + 1}: Swiss Re CGL Facility is available only for Quota Share or Excess of Loss."})
                 break

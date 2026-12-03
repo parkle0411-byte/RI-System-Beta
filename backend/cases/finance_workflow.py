@@ -52,7 +52,8 @@ def facility_account(payload, no, detail):
     else:
         index = tx.get('reinsurerIdx'); names = [r.get('name') for r in rows(payload.get('reinsurers'))]
         name = names[index] if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < len(names) else ''
-    return normalized(name) in {normalized(n) for n in FACILITY_REVIEW_REINSURERS}
+    from .swiss_cgl import SWISS_SINGAPORE_NAME
+    return normalized(name) in {normalized(n) for n in (*FACILITY_REVIEW_REINSURERS, SWISS_SINGAPORE_NAME)}
 
 
 # 2026-11-20 業主決定：所有再保人，Mark reviewed 前要先收齊「對應的那筆錢」（只看該再保人的份額）：

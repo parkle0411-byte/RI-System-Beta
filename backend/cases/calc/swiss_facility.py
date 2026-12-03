@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 SWISS_NAME = 'Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility)'
+SWISS_SINGAPORE_NAME = 'Swiss Re Asia Pte. Ltd. (Facility)'
 TAIPEI = ZoneInfo('Asia/Taipei')
 CONFIRMATION_FIELDS = ('requiresCollectionConfirmation', 'collectionConfirmed', 'collectionConfirmedAt',
                        'collectionConfirmationSource', 'canConfirmCollection', 'latestReceiptDate')
@@ -19,7 +20,7 @@ def objects(value):
 
 
 def is_swiss_facility(name):
-    return ' '.join(str(name or '').split()).casefold() == SWISS_NAME.casefold()
+    return ' '.join(str(name or '').split()).casefold() in {SWISS_NAME.casefold(), SWISS_SINGAPORE_NAME.casefold()}
 
 
 def applies(payload):

@@ -86,7 +86,7 @@ def payload_for(t):
         paymentTermsDays=d.get('cedantDays',90),policyFrom=d.get('effectiveDate',''),policyTo=d.get('expiryDate',''),
         announcedAt=stamp,endorsementAnnouncedAt=stamp,endoEffectiveDate=d.get('effectiveDate',''),
         parentTwRef=t.reference if d.get('kind')=='endorsement' else '',
-        reinsurers=[dict(name=RULE_NAMES.get(d.get('rule'),'Ordinary legacy counterparty'),
+        reinsurers=[dict(name=(d.get('party') if d.get('rule') == 'swiss' else RULE_NAMES.get(d.get('rule'),'Ordinary legacy counterparty')),
             foreignBroker=settlement,settlementRef=d.get('reinsurerRef',''),sharePct=100,premium=a.get('premium',0),riCommPct=0,taxPct=0,
             paymentTermsDays=d.get('reinsurerDays',90))],transactions=txs,
         paymentEntries=fin.get('paymentEntries',[]),financeClaimTracking=fin.get('financeClaimTracking',[]),

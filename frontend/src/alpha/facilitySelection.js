@@ -29,6 +29,11 @@ const rules = [
     ]
   },
   {
+    "name": "Swiss Re Asia Pte. Ltd. (Facility)",
+    "label": "Swiss Re Singapore Facility",
+    "classes": ["Commercial General Liability"]
+  },
+  {
     "name": "Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility)",
     "label": "Swiss Re Asia Facility",
     "classes": [
@@ -39,7 +44,7 @@ const rules = [
 ]
 const normalizedName = name => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase()
 const swissCglSelection = (payload, name) => String(payload?.classOfBusiness || '').trim().toLowerCase() === 'commercial general liability'
-  && normalizedName(name) === 'swiss re asia pte. ltd., hong kong branch (facility)'
+  && ['swiss re asia pte. ltd., hong kong branch (facility)', 'swiss re asia pte. ltd. (facility)'].includes(normalizedName(name))
 export function facilityStructureAllowed(payload, structure) {
   return !(Array.isArray(payload?.reinsurers) ? payload.reinsurers : []).some(row => swissCglSelection(payload, row?.name))
     || ['QS','XOL'].includes(String(structure || '').trim().toUpperCase())

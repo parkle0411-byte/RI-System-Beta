@@ -2,6 +2,34 @@
 from copy import deepcopy
 
 SWISS_NAME = 'Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility)'
+SWISS_SINGAPORE_NAME = 'Swiss Re Asia Pte. Ltd. (Facility)'
+SWISS_NAMES = (SWISS_NAME, SWISS_SINGAPORE_NAME)
+
+
+def name_for_policy_date(value):
+    """A complete policy date chooses the appropriate contracting reinsurer."""
+    from datetime import date
+    try:
+        parsed = date.fromisoformat(str(value or ''))
+    except ValueError:
+        return None
+    return SWISS_SINGAPORE_NAME if parsed >= date(2027, 1, 1) else SWISS_NAME
+
+
+def select_renewal_name(payload):
+    if str(payload.get('classOfBusiness') or '').strip().casefold() != 'commercial general liability':
+        return payload
+    selected = name_for_policy_date(payload.get('policyFrom'))
+    if not selected:
+        return payload
+    normalized = lambda value: ' '.join(str(value or '').split()).casefold()
+    for data in (payload, payload.get('draftInput')):
+        if not isinstance(data, dict):
+            continue
+        for row in data.get('reinsurers') or []:
+            if isinstance(row, dict) and normalized(row.get('name')) in {normalized(n) for n in SWISS_NAMES}:
+                row['name'] = selected
+    return payload
 
 
 def target(payload, name=None):
@@ -13,7 +41,7 @@ def target(payload, name=None):
         return False
     normalized = lambda value: ' '.join(str(value or '').split()).casefold()
     names = [name] if name is not None else [r.get('name') for r in payload.get('reinsurers') or [] if isinstance(r, dict)]
-    return any(normalized(value) == normalized(SWISS_NAME) for value in names)
+    return any(normalized(value) in {normalized(n) for n in SWISS_NAMES} for value in names)
 
 
 def apply_schedule(payload, items, now):

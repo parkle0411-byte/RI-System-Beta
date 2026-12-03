@@ -498,6 +498,7 @@ class WorkflowView(NoStoreMixin, APIView):
             return _error(409, "renewal_already_exists",
                           "A renewal already exists for this case, or the source case changed. Reload and try again.")
         payload = wf.build_renewal_payload(_payload(source), source.tw_ref)
+        payload['swissCglNamePolicy'] = 'effective-date-2027-v1'
         from .claim_loss_record import renewal_claim_snapshots
         inherited = payload.get('claimLossSnapshots') if isinstance(payload.get('claimLossSnapshots'), list) else []
         seen_claims = {(str(row.get('sourceCaseUid')), str(row.get('claimId'))) for row in inherited if isinstance(row, dict)}

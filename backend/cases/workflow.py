@@ -187,6 +187,8 @@ def build_renewal_payload(source_payload, source_tw_ref):
         payload['installmentEnabled'], payload['performanceInstallments'] = False, []
         payload['receiptPaymentDate'], payload['performanceMonth'] = '', ''
         payload['reinsurers'] = [{**row, 'brokerageAmount': None} for row in payload['reinsurers']]
+    from .swiss_cgl import select_renewal_name
+    select_renewal_name(payload)
     from .cgl_information import inherit_aggregate
     inherit_aggregate(payload)
     return payload

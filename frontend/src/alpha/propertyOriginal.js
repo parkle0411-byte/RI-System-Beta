@@ -3,11 +3,11 @@ import { allSumInsuredFacility } from './sumInsured.js'
 import { financialIssues, pendingTotals } from './dataIntegrity.js'
 const objectRows=value=>(Array.isArray(value)?value:[]).filter(row=>row!==null && typeof row==='object' && !Array.isArray(row))
 export const propertyScope = p => (p?.reinsuranceStructure === 'QS' || p?.reinsuranceStructure === 'XOL' && p?.propertyXolRules === 'property-xol-v1') && !p?.parentTwRef && (p?.classCode === 'PD' || ['Property', 'Electronic Equipment'].includes(p?.classOfBusiness))
-const accountingFacilities=new Set(["Lloyd's Underwriter Syndicate No. 0609 AUW (Facility)", "Allianz Global Corporate & Specialty SE, Hong Kong Branch (Facility)", "Great American Insurance Company, Singapore Branch (Facility)", "QBE Hongkong & Shanghai Insurance Limited (Facility)", "Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility)"].map(n=>n.toLowerCase()))
+const accountingFacilities=new Set(["Lloyd's Underwriter Syndicate No. 0609 AUW (Facility)", "Allianz Global Corporate & Specialty SE, Hong Kong Branch (Facility)", "Great American Insurance Company, Singapore Branch (Facility)", "QBE Hongkong & Shanghai Insurance Limited (Facility)", "Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility)", "Swiss Re Asia Pte. Ltd. (Facility)"].map(n=>n.toLowerCase()))
 const accountingName=n=>String(n||'').trim().replace(/\s+/g,' ').toLowerCase()
 export const fixedCedant=p=>{
   const named=objectRows(p?.reinsurers).filter(r=>String(r.name||'').trim())
-  if (String(p?.classOfBusiness||'').trim().toLowerCase()==='commercial general liability' && String(p?.reinsuranceStructure||'').trim().toUpperCase()==='XOL') return named.length>0 && named.every(r=>accountingName(r.name)==='swiss re asia pte. ltd., hong kong branch (facility)')
+  if (String(p?.classOfBusiness||'').trim().toLowerCase()==='commercial general liability' && String(p?.reinsuranceStructure||'').trim().toUpperCase()==='XOL') return named.length>0 && named.every(r=>['swiss re asia pte. ltd., hong kong branch (facility)', 'swiss re asia pte. ltd. (facility)'].includes(accountingName(r.name)))
   return named.some(r=>accountingFacilities.has(accountingName(r.name)))
 }
 export const legacyMath=p=>Boolean(p?.accountingLegacyMath || p?.premiumRounding==='legacy-cents' || p?.propertyOriginalRules==='historical')

@@ -174,6 +174,7 @@ export function useCaseWorkspace() {
       return body
     },
     applied: body => {
+      if (!editingCaseUid.value) draft.swissCglNamePolicy = 'effective-date-2027-v1'
       editingInsuredMaster.value=body.case.insuredMaster || null
       draftFamily.value=draft.classOfBusiness || draftFamily.value
       editingCaseUid.value=body.case.caseUid
@@ -854,6 +855,16 @@ export function useCaseWorkspace() {
   watch(() => draft.policyFrom, (value) => {
     if (activeView.value === 'case-create') onPolicyFromChange(value)
   })
+  // New CGL drafts and renewals use the policy inception date; existing drafts and endorsements keep their names.
+  watch(() => [draft.policyFrom, draft.classOfBusiness, draft.parentTwRef, draft.swissCglNamePolicy, ...(draft.reinsurers || []).map(r => r?.name)].join('|'), () => {
+    if (activeView.value !== 'case-create' || draft.parentTwRef || (isEditing.value && draft.swissCglNamePolicy !== 'effective-date-2027-v1')) return
+    if (String(draft.classOfBusiness || '').trim().toLowerCase() !== 'commercial general liability' || !/^\d{4}-\d{2}-\d{2}$/.test(draft.policyFrom || '')) return
+    const names = ['Swiss Re Asia Pte. Ltd., Hong Kong Branch (Facility)', 'Swiss Re Asia Pte. Ltd. (Facility)']
+    const selected = draft.policyFrom >= '2027-01-01' ? names[1] : names[0]
+    for (const row of draft.reinsurers || []) {
+      if (names.some(name => name.toLowerCase() === String(row?.name || '').trim().replace(/\s+/g, ' ').toLowerCase())) row.name = selected
+    }
+  }, { flush: 'post' })
   function onPolicyFromTimeChange(value) {
     if (['00:00', '12:00'].includes(value) && !propertyInputLocked('policyTo')) draft.policyToTime = value
   }
