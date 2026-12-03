@@ -98,6 +98,19 @@ def corrected_values(row):
     return values,(dict(row=row['row'],serial=serial,changes=changed,reason=fix.get('reason','')) if changed else None)
 
 
+REF_MONTH=re.compile(r'^(20\d{2})(0[1-9]|1[0-2])\d')   # e.g. 202610211: receipt/payment numbers start with their year and month
+
+
+def _ref_month_end(ref):
+    """Owner 2026-12-02: a claim side settled before import without a Closed Month (the claim is still open,
+    e.g. received from the reinsurer but not yet paid to the Cedant) is dated the last day of the month its
+    receipt/payment number starts with. Other formats, or a month after this month, give no date."""
+    m=REF_MONTH.match(label(ref))
+    if not m:return ''
+    month=f'{m.group(1)}-{m.group(2)}'
+    return _month_end(month+'-01') if month<=timezone.localdate().isoformat()[:7] else ''
+
+
 def _month_end(iso):
     import calendar
     y,m=int(iso[:4]),int(iso[5:7])
@@ -259,7 +272,10 @@ def converted(row, rule_cache, classes=None):
     for side,value in legs:
         if not value or not data['importSettlement'][side]:continue
         if claim:
-            if not data['closedMonthEnd']:raise ValueError('Closed Month is required for a settled claim account.')
+            when=data['closedMonthEnd'] or _ref_month_end(data['importSettlement'][side])
+            if not when:raise ValueError('Closed Month is required for a settled claim account '
+                                         '(or a receipt/payment number starting with its year and month, e.g. 202610…).')
+            data.setdefault('claimSettledDates',{})[side]=when
             continue
         receipt=value>0
         if not data['receiveReminder' if receipt else 'payReminder']:
@@ -395,7 +411,7 @@ def _settle_imported(t,stamp,actor,batch_id):
             'partyType':item['partyType'],'partyName':item['partyName'],'paymentDirection':item['paymentDirection'],
             'currency':t.currency,'amount':item['amount'],'nonCash':False,'entryKind':'legacy-import',
             'batchId':f'legacy-import:{t.uid}:{no}','importBatchId':str(batch_id),
-            'paymentDate':d['closedMonthEnd'] if claim else d['receiveReminder' if receipt else 'payReminder'],'reference':ref[:200],'note':IMPORT_NOTE,
+            'paymentDate':(d.get('claimSettledDates',{}).get(side) or d['closedMonthEnd']) if claim else d['receiveReminder' if receipt else 'payReminder'],'reference':ref[:200],'note':IMPORT_NOTE,
             'createdAt':stamp,'createdBy':actor['id'],'createdByName':actor['name']})
     keys=('paymentEntries','financeClaimTracking','swissAccounting','transactions')
     t.financial={key:copy.deepcopy(payload.get(key,{} if key=='swissAccounting' else [])) for key in keys}

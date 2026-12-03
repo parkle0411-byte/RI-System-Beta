@@ -496,6 +496,33 @@ try:
               ('QA9521', split), ('QA9522', 'The Re Dept. Bkg. (in TWD) formula takes a share but there is no Sub AE.'),
               ('QA9523', 'Revenue Month is required while the Exchange Rate is not set.'), ('QA9524', split)]
               and commit(admin, p).status_code == 409, p['manifest'])
+        # ================= 2026-12-02：未結案理賠已向再保人收款、未付 Cedant，沒有 Closed Month → 用收款編號年月的月底 =================
+        half = {**paid, ' Cedant Payment No': None, ' Reinsurer Receipt No': None, 'Closed Month': None, 'closed': 'x',
+                'DOL': D('2026-08-02'), 'Issue Date of Claim': D('2026-10-13')}
+        rr, rpn = ' Reinsurer Receipt No', ' Reinsurer Payment No.'
+        p = preview_rows([row('QA9601', Reinsurer=ORD, **{**half, rr: '202610211'}),
+                          row('QA9602', Reinsurer=ORD, **{**half, rpn: '202611208'}),
+                          row('QA9603', Reinsurer=ORD, **{**half, rr: '202610211', 'Closed Month': D('2026-07-01')})])
+        check('an open claim received from the reinsurer without Closed Month previews cleanly', p['manifest']['eligible'] == 3
+              and not p['manifest']['errors'] and not p['manifest']['warnings'] and p['manifest']['settlement'] == {'fully': 0, 'open': 3}, p['manifest'])
+        r = commit(admin, p)
+        h = {x.number: x for x in LegacyTransaction.objects.filter(number__in=['QA9601', 'QA9602', 'QA9603'])}
+        legs = {x['txNo']: x for x in accounting_get(admin, '?view=list').json()['transactionRows'] if x.get('txNo', '').startswith('QA960')}
+        dates = lambda s: [(e['reference'], e['paymentDate']) for e in legs[s + '-C1-T1']['entries']]
+        check('the reinsurer receipt is dated the last day of the month its number starts with; Closed Month still wins when given',
+              r.status_code == 200 and dates('QA9601') == [('202610211', '2026-10-31')] and dates('QA9602') == [('202611208', '2026-11-30')]
+              and dates('QA9603') == [('202610211', '2026-07-31')], (r.content[:300], dates('QA9601') if 'QA9601-C1-T1' in legs else legs.keys()))
+        check('the reinsurer side is settled and the Cedant side stays open to pay', all(not x.historical for x in h.values())
+              and legs['QA9601-C1-T1']['settlement'] == 'settled' and legs['QA9601-C1-T2']['settlement'] == 'open'
+              and legs['QA9601-C1-T2']['outstanding'] == 600 and not legs['QA9601-C1-T2']['entries'],
+              (legs['QA9601-C1-T1']['settlement'], legs['QA9601-C1-T2'].get('settlement'), legs['QA9601-C1-T2'].get('outstanding')))
+        p = preview_rows([row('QA9611', Reinsurer=ORD, **{**half, rr: 'RR-1'}), row('QA9612', Reinsurer=ORD, **{**half, rr: '209912001'}),
+                          row('QA9613', Reinsurer=ORD, **{**half, rr: '202613001'}), row('QA9614', Reinsurer=ORD, **{**half, rr: '2026101'})])
+        need = ('Closed Month is required for a settled claim account '
+                '(or a receipt/payment number starting with its year and month, e.g. 202610…).')
+        check('still an error: other number formats, a future month, an impossible month',
+              [(x['serial'], x['message']) for x in p['manifest']['errors']] == [(s, need) for s in ('QA9611', 'QA9612', 'QA9613')]
+              and p['manifest']['eligible'] == 1, p['manifest'])
         raise Rollback()
 except Rollback:
     pass

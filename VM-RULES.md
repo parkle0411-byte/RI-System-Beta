@@ -556,7 +556,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - Class 依 Master Data Management 的 Class 代碼比對（2026-11-16 業主決定；不分大小寫），險種名稱用 MDM 名稱，Register 原代碼照存；Register 的 PD 視同 MDM 的 PF（Property）；MDM 沒有的代碼為錯誤；已停用的 Class 為警告（須先在 MDM 重新啟用）；非 Property 列的再保人若為 Allianz／Great American／QBE Facility（新系統這三種 Facility 規則只適用 Property）為警告，不設放行清單；Legacy Dashboard 依每筆存的險種顯示，Production 的 Class 依 §9（Property 一律 PD）；Fac / Claim 必填；不再限定已結清。業主指定的排除（`import_exclusions.json`，F13333）與更正（`import_corrections.json`，F2898：Fac / Claim＝Fac、New / Renew＝New）在預覽列出，原始 Excel 值保留。
 - 欄位：Reinsurer's Ref. No.＝Reinsurer Ref.；Effective Date 顯示在 Accounting「Transaction / SoA / TW Ref」日期位置（理賠用 DOL），與新系統邏輯相同；Revenue Month＝Production 月份（2026-11-15 起：保費列與批單列依此月份列入 Production；起始月 2026-11 以前視為已認列的歷史月份，理賠不列入）；Cedant／Reinsurer Receipt／Payment No.＝Accounting Dept. Ref.；New / Renew＝新案／續保；Installment No.＝分期（顯示，不改交易編號）；Issue Date 不匯入；未使用欄位保留在原始資料。
 - 欄位對應（續）：Description = 英文被保險人；Cedant's Policy No. = Statement No.；Bkg. (in TWD) 是整筆，Re Dept. Bkg. (in TWD) 是 AE，差額歸 Sub AE。分績保留原金額，不重算。原幣金額、台幣金額、匯率及原始 Excel 保留。
-- 收付：Cedant Receipt No／Cedant Payment No 有填＝Cedant 方已收付；Reinsurer Receipt No／Reinsurer Payment No. 有填＝再保人方已收付（理賠方向相反）。已收付方建立收付登錄（Accounting Dept. Ref.＝該編號；保費列日期＝Receive Date／Pay Date，理賠列＝Closed Month 月底），標示 Settled before import，不可沖回。全部已收付的列為歷史已對帳／結清；仍有未收付方的列成為可追蹤帳款，已收付方視為匯入前已對帳，未收付方依新系統各再保人規則計算到期日（理賠以 Issue Date of Claim 為理賠建立日，到期日＝其後 15 天、提醒日提前 7 天，與新案相同；未收付理賠缺 Issue Date of Claim 時預覽警告、不能匯入），走一般對帳與收付流程。
+- 收付：Cedant Receipt No／Cedant Payment No 有填＝Cedant 方已收付；Reinsurer Receipt No／Reinsurer Payment No. 有填＝再保人方已收付（理賠方向相反）。已收付方建立收付登錄（Accounting Dept. Ref.＝該編號；保費列日期＝Receive Date／Pay Date，理賠列＝Closed Month 月底；未結案理賠沒有 Closed Month 時，已收付方用該編號開頭年月的月底，例如 202610211 → 2026-10-31（2026-12-02 業主決定；編號不是 YYYYMM 開頭或年月晚於本月仍報錯）），標示 Settled before import，不可沖回。全部已收付的列為歷史已對帳／結清；仍有未收付方的列成為可追蹤帳款，已收付方視為匯入前已對帳，未收付方依新系統各再保人規則計算到期日（理賠以 Issue Date of Claim 為理賠建立日，到期日＝其後 15 天、提醒日提前 7 天，與新案相同；未收付理賠缺 Issue Date of Claim 時預覽警告、不能匯入），走一般對帳與收付流程。
 - 匯入列不建立 Case、不能退回草稿；業務資料依 §17.3 更正；保費列與批單列依 Revenue Month 列入 Production 與 Dashboard（2026-11-15，見 §9 起始月）。
 - Accounting 對象名稱（2026-11-13 業主決定）：任何名稱結尾帶「(Facility)」者在 Accounting 一律顯示不含「(Facility)」的名稱（歷史列、未結清列與新案相同，同一公司只有一個對象名稱）；舊資料本身仍保留完整名稱與 Facility／一般付款規則的區分。**AUW（2026-12-02 業主決定）**：Register 的 Reinsurer 填 Lloyd's Underwriter Syndicate No. 0609 AUW (Facility)，Accounting 的收付對象顯示 Howden Specialty Limited（同新系統 AUW 的 Foreign RI Broker，§5.4）；Legacy 明細、Production、Dashboard 仍是 AUW，付款規則照 AUW（月底起算 120 天、Accounting 日期提前 10 天）。Register 寫 Howden 的不會自動當成 AUW，須在 Register 改名後匯入。
 - 從匯入列新增批單／理賠時沿用來源險種（GL 匯入列新增的仍為 CGL；2026-11-11 修正）。
@@ -606,6 +606,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 | 日期 | 項目 | 備份 | 回復映像標籤 | 驗證摘要 |
 |---|---|---|---|---|
+| 12-03 10:27 | 舊資料未結案理賠：已收付方無 Closed Month 時用收付編號年月月底（只換後端 importer.py＋測試，無 migration；回復：`~/RI System/legacy-claim-refdate-work/rollback.sh 20261203_102743`） | `backups/legacy_claim_refdate_20261203_102743/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-legacy-claim-refdate-20261203_102743` | API 全部 164 套件通過（legacy_import_web 111、legacy_finance 247、legacy_auw_howden 9）；新測試在舊程式上失敗；畫面 A＋L 99 PASS、0 FAIL；部署不改資料 |
 | 12-03 09:11 | Cover Note Original Conditions／Exclusions 各區獨立從 1 編號，生成時去除每行原有序號（僅前端；Case 原文及 Placing Slip 不變） | `backups/cover_numbering_20261203_091118/`（資料庫、原始碼、原維運紀錄） | `ri-frontend:before-cover-numbering-20261203_091118` | 隔離畫面回歸 684 項通過、相同後端映像既有完整 API 164／164、九種 Cover Note 變體與 18 份 DOCX 結構檢查通過；使用者以 Word 實測、正式來源與網站提供程式核對一致 |
 | 12-02 17:11 | 舊資料 AUW：Accounting 收付對象顯示 Howden Specialty Limited（只換後端 1 檔，無 migration；回復：`~/RI System/legacy-auw-howden-work/rollback.sh 20261202_171133`） | `backups/legacy_auw_howden_20261202_171133/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-legacy-auw-howden-20261202_171133` | 候選映像完整隔離 API 164 組 0 失敗（新測試 legacy_auw_howden 9 項；新測試在舊程式上失敗）、畫面階段 A 62／L 37 通過；部署不改資料 |
 | 12-02 15:44 | 金額輸入及顯示補齊千分位；混合文字欄位保留原文（僅前端，無 migration） | `backups/amount_format_20261202_154407/`（資料庫、原始碼） | `ri-frontend:before-amount-format-20261202_154407` | 候選前端完整隔離畫面回歸 689 項、負數／零／小數及 History 專項通過；沿用相同後端映像 163／163 組隔離 API；正式 12 檔及網站入口核對一致 |
@@ -734,6 +735,8 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - **資料清理（2026-12-02 第七次，業主要求）**：清空舊資料：交易 378 筆（全部是匯入的已確認列，沒有網頁新增的批單／理賠，也沒有有條件更正過的列）、上傳內部標記 1 筆（Excel 未保留）、MDM Insured 全部 294 筆（新系統目前沒有案子，沒有任何 Insured 被使用）、Legacy 操作紀錄 2 筆（保護暫時移除後原樣補回）；沒有 Finance 審核批次，62 筆匯入時已收付的登錄隨交易刪除。Legacy 原因設定 4 筆保留。先在正式資料副本演練通過。備份 `backups/legacy_clear_20261202_152433`；腳本 `~/RI System/legacy-clear-20261202/`。
 
 ## 近期變更
+
+- 2026-12-03：舊資料匯入——未結案理賠已收付方沒有 Closed Month 時，收付日期用收付編號開頭年月的月底（業主 12-02 決定，10:27 部署）；詳情見 §17.1。
 
 - 2026-12-03：Cover Note 的 Original Conditions、Original Exclusions 各自從 1 編號；生成時移除每行原有數字序號，保留 Case 原文及層級參照。Placing Slip 不變。
 
