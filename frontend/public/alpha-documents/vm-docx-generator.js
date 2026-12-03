@@ -1106,13 +1106,29 @@
     return rowXml.replace(original, injected);
   }
 
-  // numId values from the templates' numbering.xml that are not otherwise
-  // used in the document body (verified against propertyCover.docx and
-  // propertyCoverXol.docx): 19 is a decimal "1." list, 26 is a bullet
-  // list. Reused here so clause/condition lines render as real Word list
-  // paragraphs instead of a literal "•" character glued into the text.
+  // Template 19 defines decimal list formatting; each document section
+  // receives its own list instance so Word restarts at 1. Template 26 is a
+  // bullet list and can be shared without affecting numeric sequences.
   const DECIMAL_LIST_NUM_ID = 19;
   const BULLET_LIST_NUM_ID = 26;
+
+  async function sectionNumberingIds(zip) {
+    const file = zip.file('word/numbering.xml');
+    if (!file) throw new Error('Cover Note template is missing Word numbering definitions');
+    let numbering = await file.async('string');
+    const definitions = [...numbering.matchAll(/<w:num\b[^>]*\bw:numId=["'](\d+)["'][^>]*>[\s\S]*?<\/w:num>/g)];
+    const original = definitions.find(match => Number(match[1]) === DECIMAL_LIST_NUM_ID);
+    const abstract = original && original[0].match(/<w:abstractNumId\b[^>]*\bw:val=["'](\d+)["']/);
+    if (!abstract || !numbering.includes('</w:numbering>')) throw new Error('Cover Note template is missing the decimal list definition');
+    let next = Math.max(0, ...definitions.map(match => Number(match[1]))) + 1;
+    const conditions = next++, exclusions = next;
+    const instance = id => `<w:num w:numId="${id}"><w:abstractNumId w:val="${abstract[1]}"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>`;
+    // numIdMacAtCleanup, if present, must follow the num definitions.
+    const anchor = /<w:numIdMacAtCleanup\b/.test(numbering) ? /<w:numIdMacAtCleanup\b/ : /<\/w:numbering>/;
+    numbering = numbering.replace(anchor, match => instance(conditions) + instance(exclusions) + match);
+    zip.file('word/numbering.xml', numbering);
+    return { conditions, exclusions };
+  }
 
   function findParagraphSpan(xml, token) {
     const idx = xml.indexOf(token);
@@ -1179,6 +1195,12 @@
     return pPrXml.replace(/^<w:pPr>/, `<w:pPr>${numPr}`);
   }
 
+  // Remove only an explicit top-level number followed by whitespace. Keep
+  // hierarchical references such as 1.1 and numbers within the wording.
+  function stripEnteredListNumber(line) {
+    return String(line).replace(/^\s*\d+[.)][ \t]+/, '');
+  }
+
   // Replaces the single template paragraph carrying `token` with one
   // plain paragraph for `opts.intro` (if given, no list numbering) followed
   // by one real numbered/bulleted paragraph per entry in `lines`, all
@@ -1199,7 +1221,8 @@
       paragraphs.push(`<w:p>${pPr}<w:r>${rPr}<w:t xml:space="preserve">${xmlValue(opts.intro)}</w:t></w:r></w:p>`);
     }
     lines.forEach(line => {
-      paragraphs.push(`<w:p>${listPPr}<w:r>${rPr}<w:t xml:space="preserve">${xmlValue(line)}</w:t></w:r></w:p>`);
+      const wording = opts.stripEnteredNumbers ? stripEnteredListNumber(line) : line;
+      paragraphs.push(`<w:p>${listPPr}<w:r>${rPr}<w:t xml:space="preserve">${xmlValue(wording)}</w:t></w:r></w:p>`);
     });
     if (opts.tail) {
       const plain = injectNumPr(pPr.replace(/<w:numPr\b[^>]*>[\s\S]*?<\/w:numPr>/g, ''), 0);
@@ -1239,7 +1262,7 @@
     return xml.replace(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g, (node, content) => preserved.has(content) || isPropertyXol(c) && /^[A-Z]{3} [+-]?\d.* in excess of (?:Underlying Limits|Original Policy Deductible)$/.test(content) || isProductRecall(c) && /^[A-Z]{3} [+-]?\d.* in respect of /.test(content) ? node : node.replace(pattern, '$1'));
   }
 
-  function expandDocumentRepeatingRows(xml, c) {
+  function expandDocumentRepeatingRows(xml, c, listIds) {
     const sums = sumInsuredRows(c);
     xml = expandRepeatingRows(xml, '{{SUM_INSURED_LABELS}}', sums, row => ({
       '{{SUM_INSURED_LABELS}}': row.label,
@@ -1288,26 +1311,30 @@
     });
 
     if (qsStructure(c) || isCglXol(c)) {
-      xml = expandListParagraph(xml, '{{ORIGINAL_CONDITIONS}}', isProductRecall(c) ? text(c.originalConditions).split(/\r?\n/).filter(Boolean) : originalClauseLines(c && c.originalConditions).map(line=>isCglXol(c)?line.replace(/^\s*(?:\d+[.)]|[-•])\s*/, ''):line), {
-        numId: DECIMAL_LIST_NUM_ID,
+      xml = expandListParagraph(xml, '{{ORIGINAL_CONDITIONS}}', isProductRecall(c) ? text(c.originalConditions).split(/\r?\n/).filter(Boolean) : originalClauseLines(c && c.originalConditions).map(line=>isCglXol(c)?line.replace(/^\s*[-•]\s*/, ''):line), {
+        numId: listIds.conditions,
+        stripEnteredNumbers: true,
         tail: isProductRecall(c) ? 'All other terms and conditions are as per the original policy wordings.' : ORIGINAL_CONDITIONS_TAIL,
       });
     } else {
     const originalConditionsText = appendRequiredTail(c && c.originalConditions, ORIGINAL_CONDITIONS_TAIL);
     xml = expandListParagraph(xml, '{{ORIGINAL_CONDITIONS}}', originalConditionsText.split('\n').filter(Boolean), {
-      numId: text(c && c.originalConditions) ? DECIMAL_LIST_NUM_ID : null,
+      numId: text(c && c.originalConditions) ? listIds.conditions : null,
+      stripEnteredNumbers: true,
     });
     }
 
     if (qsStructure(c) || isCglXol(c)) {
-      xml = expandListParagraph(xml, '{{ORIGINAL_EXCLUSIONS}}', isProductRecall(c) ? text(c.originalExclusions).split(/\r?\n/).filter(Boolean) : originalClauseLines(c && c.originalExclusions).map(line=>isCglXol(c)?line.replace(/^\s*(?:\d+[.)]|[-•])\s*/, ''):line), {
-        numId: DECIMAL_LIST_NUM_ID,
+      xml = expandListParagraph(xml, '{{ORIGINAL_EXCLUSIONS}}', isProductRecall(c) ? text(c.originalExclusions).split(/\r?\n/).filter(Boolean) : originalClauseLines(c && c.originalExclusions).map(line=>isCglXol(c)?line.replace(/^\s*[-•]\s*/, ''):line), {
+        numId: listIds.exclusions,
+        stripEnteredNumbers: true,
         tail: isProductRecall(c) ? 'All other terms and conditions are as per the original policy wordings.' : ORIGINAL_CONDITIONS_TAIL,
       });
     } else {
     const originalExclusionsText = appendRequiredTail(c && c.originalExclusions, ORIGINAL_CONDITIONS_TAIL);
     xml = expandListParagraph(xml, '{{ORIGINAL_EXCLUSIONS}}', originalExclusionsText.split('\n').filter(Boolean), {
-      numId: text(c && c.originalExclusions) ? DECIMAL_LIST_NUM_ID : null,
+      numId: text(c && c.originalExclusions) ? listIds.exclusions : null,
+      stripEnteredNumbers: true,
     });
     }
     if (isCglXol(c) && text(c.subjectivities) && text(c.subjectivities) !== 'None - other than as may exist in this document or in the wording that forms part of this contract.') {
@@ -1674,6 +1701,7 @@
 
   async function fillTemplate(base64, c, values, outputType, includeLossNotes = false, keepBankDetails = false, commonCoverFooter = null) {
     const zip = await JSZip.loadAsync(base64, { base64: true });
+    const listIds = includeLossNotes ? await sectionNumberingIds(zip) : { conditions: DECIMAL_LIST_NUM_ID, exclusions: DECIMAL_LIST_NUM_ID };
     const names = Object.keys(zip.files).filter(name => /\.xml$/i.test(name));
     await Promise.all(names.map(async name => {
       const file = zip.file(name);
@@ -1723,7 +1751,7 @@
           xml = stripped;
           changed = true;
         }
-        const expanded = expandDocumentRepeatingRows(xml, c);
+        const expanded = expandDocumentRepeatingRows(xml, c, listIds);
         if (expanded !== xml) {
           xml = expanded;
           changed = true;

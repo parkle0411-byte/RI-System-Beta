@@ -606,6 +606,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 | 日期 | 項目 | 備份 | 回復映像標籤 | 驗證摘要 |
 |---|---|---|---|---|
+| 12-03 09:11 | Cover Note Original Conditions／Exclusions 各區獨立從 1 編號，生成時去除每行原有序號（僅前端；Case 原文及 Placing Slip 不變） | `backups/cover_numbering_20261203_091118/`（資料庫、原始碼、原維運紀錄） | `ri-frontend:before-cover-numbering-20261203_091118` | 隔離畫面回歸 684 項通過、相同後端映像既有完整 API 164／164、九種 Cover Note 變體與 18 份 DOCX 結構檢查通過；使用者以 Word 實測、正式來源與網站提供程式核對一致 |
 | 12-02 17:11 | 舊資料 AUW：Accounting 收付對象顯示 Howden Specialty Limited（只換後端 1 檔，無 migration；回復：`~/RI System/legacy-auw-howden-work/rollback.sh 20261202_171133`） | `backups/legacy_auw_howden_20261202_171133/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-legacy-auw-howden-20261202_171133` | 候選映像完整隔離 API 164 組 0 失敗（新測試 legacy_auw_howden 9 項；新測試在舊程式上失敗）、畫面階段 A 62／L 37 通過；部署不改資料 |
 | 12-02 15:44 | 金額輸入及顯示補齊千分位；混合文字欄位保留原文（僅前端，無 migration） | `backups/amount_format_20261202_154407/`（資料庫、原始碼） | `ri-frontend:before-amount-format-20261202_154407` | 候選前端完整隔離畫面回歸 689 項、負數／零／小數及 History 專項通過；沿用相同後端映像 163／163 組隔離 API；正式 12 檔及網站入口核對一致 |
 | 12-02 14:42 | 舊資料：已確認交易可有條件更正（非金額欄位、金額、AE／Sub AE；已收付方不能改金額；已認列月份的業績沖回再列在更正當月；前後端，無 migration；回復：`~/RI System/legacy-edit-fields-work/rollback.sh 20261202_144252`） | `backups/legacy_corrections_20261202_144252/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-legacy-corrections-20261202_144252`／`ri-frontend:before-legacy-corrections-20261202_144252` | 候選映像完整隔離 API 163 組 0 失敗（新測試 legacy_field_corrections 56 項；新測試在舊程式上失敗）、完整畫面回歸 684 項通過（含階段 L Correct Details）；部署不改資料 |
@@ -733,6 +734,8 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - **資料清理（2026-12-02 第七次，業主要求）**：清空舊資料：交易 378 筆（全部是匯入的已確認列，沒有網頁新增的批單／理賠，也沒有有條件更正過的列）、上傳內部標記 1 筆（Excel 未保留）、MDM Insured 全部 294 筆（新系統目前沒有案子，沒有任何 Insured 被使用）、Legacy 操作紀錄 2 筆（保護暫時移除後原樣補回）；沒有 Finance 審核批次，62 筆匯入時已收付的登錄隨交易刪除。Legacy 原因設定 4 筆保留。先在正式資料副本演練通過。備份 `backups/legacy_clear_20261202_152433`；腳本 `~/RI System/legacy-clear-20261202/`。
 
 ## 近期變更
+
+- 2026-12-03：Cover Note 的 Original Conditions、Original Exclusions 各自從 1 編號；生成時移除每行原有數字序號，保留 Case 原文及層級參照。Placing Slip 不變。
 
 - 2026-12-02：舊資料 AUW 列在 Accounting 的收付對象改顯示 Howden Specialty Limited（業主 12-02 決定，17:11 部署）；詳情見 §17.1。
 
