@@ -12,16 +12,15 @@ ROOT="$(pwd)"
 BEGIN="# >>> ri-system reminders (managed by install_reminder_cron.sh)"
 END="# <<< ri-system reminders"
 
-current="$(crontab -l 2>/dev/null || true)"
-kept="$(printf '%s\n' "$current" | awk -v b="$BEGIN" -v e="$END" '$0 == b {skip = 1} !skip && NF {print} $0 == e {skip = 0}')"
+. "$ROOT/scripts/lib/cron_block.sh"   # 2026-12-03: shared crontab block helpers
 
 if [ "${1:-}" = "--remove" ]; then
-  printf '%s\n' "$kept" | crontab -
+  cron_block_remove "$BEGIN" "$END"
   echo "reminder cron entries removed"
   exit 0
 fi
 
-tz="$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo unknown)"
+tz="$(cron_host_tz)"
 [ "$tz" = "Asia/Taipei" ] || { echo "host time zone is $tz, expected Asia/Taipei" >&2; exit 1; }
 mkdir -p "$ROOT/logs"
 
@@ -30,6 +29,6 @@ block="$BEGIN
 30 9 * * * cd $ROOT && echo \"\$(date -Is) payment \$(docker exec ri-backend python manage.py run_payment_reminders 2>&1)\" >> logs/reminders.log
 $END"
 
-{ [ -n "$kept" ] && printf '%s\n' "$kept"; printf '%s\n' "$block"; } | crontab -
+cron_block_install "$BEGIN" "$END" "$block"
 echo "reminder cron entries installed:"
-crontab -l | awk -v b="$BEGIN" -v e="$END" '$0 == b {show = 1} show {print} $0 == e {show = 0}'
+cron_block_show "$BEGIN" "$END"

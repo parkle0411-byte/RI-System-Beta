@@ -10,11 +10,10 @@ ROOT="$(pwd)"
 BEGIN="# >>> ri-system session cleanup (managed by install_session_cleanup_cron.sh)"
 END="# <<< ri-system session cleanup"
 
-current="$(crontab -l 2>/dev/null || true)"
-kept="$(printf '%s\n' "$current" | awk -v b="$BEGIN" -v e="$END" '$0 == b {skip = 1} !skip && NF {print} $0 == e {skip = 0}')"
+. "$ROOT/scripts/lib/cron_block.sh"   # 2026-12-03: shared crontab block helpers
 
 if [ "${1:-}" = "--remove" ]; then
-  printf '%s\n' "$kept" | crontab -
+  cron_block_remove "$BEGIN" "$END"
   echo "session cleanup cron entry removed"
   exit 0
 fi
@@ -24,6 +23,6 @@ block="$BEGIN
 40 5 * * * cd $ROOT && echo \"\$(date -Is) clearsessions \$(docker exec ri-backend python manage.py clearsessions 2>&1 | tail -1)\" >> logs/session-cleanup.log
 $END"
 
-{ [ -n "$kept" ] && printf '%s\n' "$kept"; printf '%s\n' "$block"; } | crontab -
+cron_block_install "$BEGIN" "$END" "$block"
 echo "session cleanup cron entry installed:"
-crontab -l | awk -v b="$BEGIN" -v e="$END" '$0 == b {show = 1} show {print} $0 == e {show = 0}'
+cron_block_show "$BEGIN" "$END"

@@ -1,8 +1,22 @@
 """Exercise latest-case navigation and independent leases in real browser tabs."""
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import sync_playwright, expect, TimeoutError as PlaywrightTimeoutError
 import time
 
 BASE = 'http://nginx'
+
+
+def acquire_until(ready, button):
+    """Click Acquire control until `ready` shows (2026-12-03). The workspace also takes control by itself (on entry, or when the
+    other tab lets go), so the button can disappear between finding it and clicking it: a click that finds no button within
+    1 second is not a failure, the loop just looks again. The caller still waits for `ready` afterwards."""
+    for _ in range(20):
+        if ready.count():
+            return
+        try:
+            button.click(timeout=1000)
+        except PlaywrightTimeoutError:
+            pass
+        time.sleep(.2)
 
 
 def open_latest(page):
@@ -82,19 +96,11 @@ with sync_playwright() as playwright:
     assert download.value.suggested_filename == 'survey.pdf'
 
     first.get_by_role('tab', name='Overview').click()
-    for _ in range(20):
-        if other.locator('input[type=file]').count():
-            break
-        other.get_by_role('button', name='Acquire control').click()
-        time.sleep(.2)
+    acquire_until(other.locator('input[type=file]'), other.get_by_role('button', name='Acquire control'))
     expect(other.locator('input[type=file]')).to_be_visible(timeout=15000)
     expect(second.get_by_text('Read-only — UI Admin is using this case.')).to_be_visible()
     first.get_by_role('button', name='Back to Account List').click()
-    for _ in range(20):
-        if second.get_by_text('In use by UI Admin.').count():
-            break
-        second.get_by_role('button', name='Acquire control').first.click()
-        time.sleep(.2)
+    acquire_until(second.get_by_text('In use by UI Admin.'), second.get_by_role('button', name='Acquire control').first)
     expect(second.get_by_text('In use by UI Admin.')).to_be_visible(timeout=15000)
     second.get_by_role('tab', name='Documentation').click()
     resumable = second.get_by_test_id('reference-documents')
@@ -125,12 +131,7 @@ with sync_playwright() as playwright:
     open_latest(second)
     second.get_by_role('tab', name='Documentation').click()
     resumed = second.get_by_test_id('reference-documents')
-    for _ in range(20):
-        if resumed.get_by_text('Unfinished upload batches').count():
-            break
-        if resumed.get_by_role('button', name='Acquire control').count():
-            resumed.get_by_role('button', name='Acquire control').click()
-        time.sleep(.2)
+    acquire_until(resumed.get_by_text('Unfinished upload batches'), resumed.get_by_role('button', name='Acquire control'))
     expect(resumed.get_by_text('Unfinished upload batches')).to_be_visible(timeout=15000)
     resumed.get_by_role('button', name='Resume batch').click()
     resumed.get_by_label('Reselect resume-second.pdf').set_input_files(
