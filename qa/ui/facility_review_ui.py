@@ -10,6 +10,14 @@ def check(name, ok, detail=''):
     assert ok, (name, detail)
     checks.append(name); print('PASS ' + name, flush=True)
 errors = []
+def confirm_impact(page, expect_text=None):
+    """2026-12-03: cancelling a review first asks, listing how many transactions and which currencies are affected."""
+    box = page.locator(".el-message-box"); box.wait_for()
+    text = box.inner_text()
+    assert "transaction" in text and "affected" in text and "•" in text, text
+    if expect_text: assert expect_text in text, text
+    box.get_by_role("button", name="Cancel review", exact=True).click()
+
 with sync_playwright() as p:
     b = p.chromium.launch(); page = b.new_page(viewport={"width": 1500, "height": 950}); page.set_default_timeout(60000)
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text else None)
@@ -47,7 +55,7 @@ with sync_playwright() as p:
     check("取消對話框可選「只取消這一筆」或「取消當次整批」",
           dlg.get_by_test_id("cancel-review-account").is_visible() and "Cancel the whole review batch (1 transaction)" in dlg.get_by_test_id("cancel-review-batch").inner_text())
     dlg.get_by_test_id("cancel-review-account").click(); dlg.locator("textarea").first.fill("UI review correction")   # 測試標記直接落在文字框上
-    dlg.get_by_role("button", name="Cancel review", exact=True).click(); updated()
+    dlg.get_by_role("button", name="Cancel review", exact=True).click(); confirm_impact(page); updated()
     check("取消後帳款離開 Reconciled", row(AZ).count() == 0)
     tab("Unreconciled Transactions"); expect(row(AZ)).to_be_visible()
     check("取消後回到 Unreconciled，可再審核", mark(AZ).count() == 1)
@@ -87,7 +95,7 @@ with sync_playwright() as p:
 
     blocked = open_batch(older)
     expect(blocked.get_by_test_id("cancel-review-batch")).to_contain_text("(1 transaction)")
-    blocked.get_by_role("button", name="Cancel review", exact=True).click()
+    blocked.get_by_role("button", name="Cancel review", exact=True).click(); confirm_impact(page)
     expect(blocked.get_by_test_id("cancel-review-error")).to_contain_text(older)
     expect(blocked.get_by_test_id("cancel-review-error")).to_contain_text("active receipts")
     check("部分收款擋住自己的批次，取消視窗持續列出交易號碼", blocked.is_visible())
@@ -95,7 +103,7 @@ with sync_playwright() as p:
 
     allowed = open_batch(twd)
     expect(allowed.get_by_test_id("cancel-review-batch")).to_contain_text("(2 transactions)")
-    allowed.get_by_role("button", name="Cancel review", exact=True).click()
+    allowed.get_by_role("button", name="Cancel review", exact=True).click(); confirm_impact(page)
     updated()
     expect(row(twd)).to_have_count(0)
     expect(row(usd)).to_have_count(0)

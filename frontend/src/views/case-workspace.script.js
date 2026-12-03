@@ -25,6 +25,7 @@ import { claimLossSnapshotIssues } from '../alpha/claimLossSnapshots'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { rememberFilters, rememberValue, saveValue } from '../feedback/remember'
 import { apiFetch } from '../api'
 import { saveWithInsuredMerge } from '../alpha/insuredMaster'
 import { generateDocx } from '../alpha/documents'
@@ -121,6 +122,10 @@ export function useCaseWorkspace() {
   const recycleSaving = ref(false)
   const summary = ref({ total: 0, draft: 0, posted: 0, closed: 0, reversed: 0 })
   const filters = reactive({ search: '', status: 'all', year: 'all', className: 'all', reinsurer: 'all', reinsured: 'all', aeName: 'all' })
+  // 記住本人的狀態篩選與表格排序（只存在這個瀏覽器、依登入者區分；搜尋文字不記）
+  const filterMemory = rememberFilters('case-list-filters', filters, ['status'])
+  const savedSort = rememberValue('case-list-sort', null) || undefined
+  function onSortChange({ prop, order }) { saveValue('case-list-sort', prop && order ? { prop, order } : null) }
   const draft = reactive(emptyDraft())
   let replacingDraft = false
   function replaceDraft(fresh) {
@@ -2356,7 +2361,7 @@ export function useCaseWorkspace() {
 
   return {
     insuranceValidationIssues, can, activeView, currentHeader, loading, saving, saveMessage, leaseState, workspaceLeases, newPageToken, acquireCurrentCase, acquireReferenceControl,
-    onAggregateInput, followCglAggregate, insuranceIssues, markRenewalPremium, isCglInformation, isStandardCgl, cglInformationIssues, displayTwRef, isAuwReinsurer, isAllianzReinsurer, isAllianzTarget, hasAllianz, isGreatAmericanTarget, hasGreatAmerican, isQbeTarget, hasQbe, isPureAuwCase, requiresManualTwRef, hasManualTwRefReinsurer, filters, filteredCases, draft, openSections, startNewCase, cancelNewCase, onPolicyFromChange, onPolicyFromTimeChange,
+    onAggregateInput, followCglAggregate, insuranceIssues, markRenewalPremium, isCglInformation, isStandardCgl, cglInformationIssues, displayTwRef, filterMemory, savedSort, onSortChange, isAuwReinsurer, isAllianzReinsurer, isAllianzTarget, hasAllianz, isGreatAmericanTarget, hasGreatAmerican, isQbeTarget, hasQbe, isPureAuwCase, requiresManualTwRef, hasManualTwRefReinsurer, filters, filteredCases, draft, openSections, startNewCase, cancelNewCase, onPolicyFromChange, onPolicyFromTimeChange,
     recycleSaving, recycleDraft,
     addSituation, removeSituation, addReinsurer, removeReinsurer, addSumInsured, removeSumInsured,
     isEditing, isEndorsementDraft, auwRefLocked, editingRowVersion, editingOriginalStatus, editingEndorsementSection, sectionEditorBusy, editEndorsementSection, finishEndorsementSection, startEditCase, startViewCase,

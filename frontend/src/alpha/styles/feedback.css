@@ -1,0 +1,33 @@
+/* 使用者回饋層（2026-12-03）：送出中按鈕、複製鈕、篩選徽章。只加狀態樣式，不改既有顏色與版面。 */
+
+/* 1. 送出中：按鈕暫時鎖住並顯示轉圈（150ms 後才出現，快速完成的請求不閃） */
+.el-button.ri-busy { pointer-events: none; cursor: progress; position: relative; }
+.el-button.ri-busy > span { opacity: .55; transition: opacity .15s ease .15s; }
+.el-button.ri-busy::after {
+  content: ''; position: absolute; right: 8px; top: 50%; width: 12px; height: 12px; margin-top: -6px;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  opacity: 0; animation: ri-spin .7s linear infinite, ri-fade-in .01s linear .15s forwards;
+}
+@keyframes ri-spin { to { transform: rotate(360deg); } }
+@keyframes ri-fade-in { to { opacity: .8; } }
+
+/* 13. 複製鈕：平常看不到，滑過文字才出現 */
+.ri-copy-host { margin-right: 2px; }
+.ri-copy-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: 4px; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: inherit; opacity: 0; cursor: pointer; vertical-align: middle;
+  transition: opacity .12s ease, background-color .12s ease;
+}
+.ri-copy-host:hover + .ri-copy-btn, .ri-copy-btn:hover, .ri-copy-btn:focus-visible { opacity: .65; }
+.ri-copy-btn:hover { opacity: 1; background: rgba(15, 27, 51, .08); }
+.ri-copy-btn.done { opacity: 1; }
+
+/* 14. 篩選徽章：顯示目前套用幾項、可一鍵清除 */
+.ri-filter-chip { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; font-size: 12px; color: var(--brand-navy-text, inherit); }
+.ri-filter-chip b { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 9px; background: rgba(175, 45, 65, .12); text-align: center; }
+.ri-filter-chip button { border: 0; background: none; padding: 0; font: inherit; text-decoration: underline; color: inherit; cursor: pointer; }
+
+/* 9. 錯誤橫幅的 Retry */
+.ri-retry-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+@media (prefers-reduced-motion: reduce) { .el-button.ri-busy::after { animation: none; opacity: .8; } }

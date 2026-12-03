@@ -7,6 +7,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { apiFetch } from '../api'
 import { can } from '../auth'
 import { recall, remember } from './accountingMemory'
+import { rememberFilters } from '../feedback/remember'
+import { confirmImpact } from '../feedback/impact'
 import { accountingRows } from '../alpha/accountingRows'
 import { SERVER_TABS, SERVER_PAGE_SIZE, rowTitle, actualDue, listRows, partyOptions } from './accountingList'
 import { formatMoney, formatMoneyInput, parseMoneyInput, reportWriteError } from '../alpha/format'
@@ -30,6 +32,8 @@ const serverPage=shallowRef({rows:[],total:0,cashBatches:[],caseHistories:{}}), 
 // 2026-11-13：帳款與登錄清單可達數萬列，整份替換、不逐欄追蹤（shallowRef）；列物件本身不會被就地修改。
 const rows=shallowRef([]), batches=shallowRef([]), reviewBatches=ref([]), currencies=ref([]), warnings=ref([]), canEdit=ref(false), selected=ref([]), caseHistories=ref({})
 const filters=reactive({reference:'',insured:'',cedant:'',reinsurer:'',currency:'',direction:'',settlement:['open'],source:'',origin:'',due:''})
+// 記住本人的下拉篩選（只存在這個瀏覽器、依登入者區分；文字框與日期不記）；徽章顯示目前套用幾項
+const filterMemory=rememberFilters('accounting-filters',filters,['cedant','reinsurer','currency','direction','settlement','source','origin'])
 const page=ref(1), pageSize=ref(100)
 const entryActions=ref(null),referenceEditor=ref(null),historyRow=ref(null),activeBatch=ref(null),reviewVisible=ref(false),reviewTargets=ref([]),paymentVisible=ref(false),termsVisible=ref(false),termsTarget=ref(null)
 const review=reactive({date:today(),reference:'',note:''}),payment=reactive({date:today(),reference:'',note:'',replacement:'',submissionId:'',allocations:[]}),terms=reactive({days:null,reason:''})
@@ -158,6 +162,10 @@ async function saveCancelReview(){
  const chosen=scope==='account'
   ? members([row])
   : cancelBatchMembers.value.map(({caseUid,txNo,rowVersion})=>({caseUid,txNo,rowVersion}))
+ // 先說明影響：會取消幾筆、各幣別多少（項目 7）
+ const affected=chosen.map(m=>rows.value.find(r=>r.caseUid===m.caseUid&&r.txNo===m.txNo)||{currency:'',amount:0})
+ const proceed=await confirmImpact({title:'Cancel review?',lead:'These transactions go back to Unreconciled. Any recorded receipts or payments are not changed here.',items:affected,amount:r=>r.amount,confirmText:'Cancel review'})
+ if(!proceed) return
  cancelForm.error=null
  saving.value=true
  try{
@@ -229,7 +237,8 @@ onMounted(()=>{const saved=recall();if(saved){apply(saved.body);canEdit.value=fa
   <el-tabs v-model="tab" class="accounting-tabs" data-testid="accounting-tabs">
    <el-tab-pane label="Transactions" name="all"/><el-tab-pane label="Unreconciled Transactions" name="unreconciled"/><el-tab-pane label="Reconciled Transactions" name="reconciled"/><el-tab-pane label="Settled Transactions" name="settled"/><el-tab-pane label="Brokerage" name="brokerage"/>
   </el-tabs>
-  <div class="form-grid cols-3 accounting-filters">
+  <div v-if="filterMemory.activeCount()" class="ri-filter-chip" data-testid="filter-chip"><b>{{ filterMemory.activeCount() }}</b> filter{{ filterMemory.activeCount()===1?'':'s' }} applied · <button type="button" @click="filterMemory.reset()">Clear all</button></div>
+ <div class="form-grid cols-3 accounting-filters">
    <el-form-item label="TW Ref"><el-input v-model="filters.reference" clearable/></el-form-item>
    <el-form-item label="Original Insured (EN / CN)"><el-input v-model="filters.insured" clearable/></el-form-item>
    <el-form-item label="Cedant"><el-select v-model="filters.cedant" filterable clearable placeholder="All"><el-option v-for="name in cedantOptions" :key="name" :label="name" :value="name"/></el-select></el-form-item>

@@ -8,6 +8,14 @@ import { auth, can, changePassword, logout, continueSession } from './auth'
 import { PASSWORD_RULE_TEXT, checkPassword } from './passwordRule'
 import { allNavigation, navAllowed } from './router'
 import { shell } from './alpha/shell'
+import en from 'element-plus/es/locale/lang/en'
+import { friendlyText } from './feedback/messages'
+
+// 空表格說明（項目 9）：全站預設的「No Data」改成告訴使用者下一步；各表若有自己的 empty-text 仍以自己的為準
+const locale = { ...en, el: { ...en.el, table: { ...en.el.table, emptyText: 'No records to show. If you expect data, check the filters or refresh.' } } }
+// 載入失敗橫幅的 Retry：重新掛載目前頁面，等於重新載入該頁的資料
+const viewKey = ref(0)
+function retryView() { shell.error = ''; viewKey.value += 1 }
 
 const router = useRouter()
 const route = useRoute()
@@ -92,6 +100,7 @@ async function savePassword() {
 </script>
 
 <template>
+  <el-config-provider :locale="locale">
   <!-- 登入頁不顯示外框 -->
   <router-view v-if="!auth.principal" />
 
@@ -131,8 +140,10 @@ async function savePassword() {
       </header>
 
       <section class="content-area">
-        <el-alert v-if="shell.error" title="Data could not be loaded" :description="shell.error" type="error" :closable="false" show-icon></el-alert>
-        <router-view v-if="!forced" />
+        <el-alert v-if="shell.error" title="Data could not be loaded" type="error" :closable="false" show-icon>
+          <span class="ri-retry-row"><span>{{ friendlyText(shell.error) }}</span><el-button size="small" class="secondary-button" data-testid="retry-load" @click="retryView">Retry</el-button></span>
+        </el-alert>
+        <router-view v-if="!forced" :key="viewKey" />
       </section>
     </main>
   </div>
@@ -173,6 +184,7 @@ async function savePassword() {
     <p>Unsaved changes will be lost. Choose Continue using to stay signed in.</p>
     <template #footer><el-button @click="doLogout">Log out</el-button><el-button type="primary" :loading="idleContinuing" @click="staySignedIn">Continue using</el-button></template>
   </el-dialog>
+  </el-config-provider>
 </template>
 
 <style>

@@ -74,6 +74,7 @@ const {
   addLossRecord, removeLossRecord, lossRowInvalid,
   statusLabel, loadData, saveDraft, saveFacilityDraft, cglQsScope, propertyQsCurrencyScope, keyInScope, relaxedDraft, autosaveMessage, autosaveError, autosaveTouch, autosaveBlur, retryAutosave, onCurrencySelected,
   caseReminders, remindersLoading, loadCaseReminders, reminderPreview, reminderPreviewVisible, openReminderPreview, reminderStatusLabel, reminderStatusType, paymentReminderLabel
+  , filterMemory, savedSort, onSortChange
 } = useCaseWorkspace()
 provide(SECTION_EDIT_CONTEXT, { guarded: isEndorsementDraft, active: editingEndorsementSection, busy: sectionEditorBusy, edit: editEndorsementSection, done: finishEndorsementSection })
 
@@ -168,13 +169,14 @@ onBeforeUnmount(() => window.removeEventListener('resize', resizeList))
                   <el-option label="Announced" value="posted"></el-option><el-option label="Confirmed" value="closed"></el-option>
                   <el-option label="Reversed" value="reversed"></el-option>
                 </el-select>
+                <span v-if="filterMemory.activeCount()" class="ri-filter-chip" data-testid="filter-chip"><b>{{ filterMemory.activeCount() }}</b> filter{{ filterMemory.activeCount() === 1 ? '' : 's' }} applied · <button type="button" @click="filterMemory.reset()">Clear all</button></span>
               </div>
-              <el-table v-accounting-scroll="'Scroll account list horizontally'" v-skeleton="{ on: loading && !filteredCases.length, kind: 'table', rows: 8, rowH: 51 }" :max-height="listViewportHeight" :data="filteredCases" class="case-table development-case-table" data-testid="account-list-table" empty-text="No cases yet. Select + New case to create the first draft." row-key="id" @row-click="openCasePreview">
+              <el-table v-accounting-scroll="'Scroll account list horizontally'" v-skeleton="{ on: loading && !filteredCases.length, kind: 'table', rows: 8, rowH: 51 }" :max-height="listViewportHeight" :data="filteredCases" class="case-table development-case-table" data-testid="account-list-table" :default-sort="savedSort" @sort-change="onSortChange" empty-text="No cases yet. Select + New case to create the first draft." row-key="id" @row-click="openCasePreview">
                 <el-table-column prop="originalInsured" label="Insured (EN)" min-width="220" fixed="left" sortable><template #default="{ row }"><el-button link type="primary" class="insured-preview-link" @click.stop="openCasePreview(row)">{{ row.originalInsured || (overseaEnabled(row) ? 'Oversea Business' : 'Unnamed case') }}</el-button></template></el-table-column>
                 <el-table-column prop="originalInsuredCn" label="Insured (CN)" min-width="180" sortable><template #default="{ row }">{{ row.originalInsuredCn || '—' }}</template></el-table-column>
                 <el-table-column label="Year" width="90" sortable :sort-method="(a,b) => String(a.effectiveDate || '').localeCompare(String(b.effectiveDate || ''))"><template #default="{ row }">{{ String(row.effectiveDate || '').slice(0,4) || '—' }}</template></el-table-column>
                 <el-table-column prop="className" label="Class" min-width="130" sortable><template #default="{ row }">{{ row.className || '—' }}</template></el-table-column>
-                <el-table-column prop="twRef" label="TW Ref. No." min-width="200" sortable><template #default="{ row }"><span class="case-ref">{{ displayTwRef(row) }}</span></template></el-table-column>
+                <el-table-column prop="twRef" label="TW Ref. No." min-width="200" sortable><template #default="{ row }"><span v-copy="displayTwRef(row)" class="case-ref">{{ displayTwRef(row) }}</span></template></el-table-column>
                 <el-table-column label="Reinsurer" min-width="180"><template #default="{ row }">{{ Array.isArray(row.reinsurerDisplayNames) && row.reinsurerDisplayNames.length ? row.reinsurerDisplayNames.join(', ') : '—' }}</template></el-table-column>
                 <el-table-column prop="reinsuredDisplayName" label="Cedant" min-width="150" sortable><template #default="{ row }">{{ row.reinsuredDisplayName || '—' }}</template></el-table-column>
                 <el-table-column label="Policy Period" min-width="300"><template #default="{ row }">{{ formatPolicyPeriod(row) }}</template></el-table-column>
@@ -188,7 +190,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', resizeList))
                 <div v-if="casePreview.reinsuranceStructure !== 'FACILITY'" class="case-preview-item"><span>Insured (CN)</span><strong>{{ casePreview.originalInsuredCn || '—' }}</strong></div>
                 <div class="case-preview-item"><span>Year</span><strong>{{ String(casePreview.effectiveDate || '').slice(0,4) || '—' }}</strong></div>
                 <div class="case-preview-item"><span>Class</span><strong>{{ casePreview.className || '—' }}</strong></div>
-                <div class="case-preview-item"><span>TW Ref. No.</span><strong>{{ displayTwRef(casePreview) }}</strong></div>
+                <div class="case-preview-item"><span>TW Ref. No.</span><strong v-copy="displayTwRef(casePreview)">{{ displayTwRef(casePreview) }}</strong></div>
                 <div class="case-preview-item"><span>Reinsurer</span><strong>{{ Array.isArray(casePreview.reinsurers) && casePreview.reinsurers.length ? casePreview.reinsurers.join(', ') : '—' }}</strong></div>
                 <div class="case-preview-item"><span>Cedant</span><strong>{{ casePreview.reinsured || '—' }}</strong></div>
                 <div class="case-preview-item"><span>Effective Date</span><strong>{{ formatPolicyDateTime(casePreview.effectiveDate, casePreview.effectiveTime) }}</strong></div>
@@ -298,7 +300,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', resizeList))
                     <section class="overview-card">
                       <div class="section-heading"><div><h2>Risk details</h2><p>Current saved case snapshot · version {{ selectedCase.rowVersion }}</p></div><span class="status-badge" :class="'status-' + selectedCase.status">{{ statusLabel(selectedCase.status) }}</span></div>
                       <dl class="overview-kv">
-                        <dt>TW Ref.</dt><dd>{{ displayTwRef(selectedCase) }}</dd>
+                        <dt>TW Ref.</dt><dd><span v-copy="displayTwRef(selectedCase)">{{ displayTwRef(selectedCase) }}</span></dd>
                         <dt>Type</dt><dd>{{ selectedPayload.type || '—' }}</dd>
                         <dt>Original insured (EN)</dt><dd>{{ selectedPayload.originalInsured || '—' }}</dd>
                         <dt>Insured master</dt><dd><router-link v-if="selectedCase.insuredMaster &amp;&amp; can('cases.read.all')" :to="{path:'/insured',query:{id:selectedCase.insuredMaster.id}}">{{ selectedCase.insuredMaster.name }}</router-link><span v-else-if="selectedCase.insuredMaster">{{ selectedCase.insuredMaster.name }}</span><span v-else>Not linked</span></dd>

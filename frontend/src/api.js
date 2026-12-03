@@ -3,6 +3,9 @@
 //  - 後端錯誤統一轉成 ApiError（帶 status 與 code，code 與 Alpha 相同）
 //  - 401 時通知登入狀態（回到登入頁），不由各頁面各自處理
 
+import { beginWrite } from './feedback/busy'
+import { friendlyHttp } from './feedback/messages'
+
 export class ApiError extends Error {
   constructor(message, status, code) {
     super(message)
@@ -69,7 +72,15 @@ export async function api(url, { method = 'GET', body, quiet401 = false, keepali
     headers['X-CSRFToken'] = await csrfToken()
     init.body = JSON.stringify(body ?? {})
   }
-  const res = await fetch(url, init)
+  const endWrite = init.method !== 'GET' && init.method !== 'HEAD' ? beginWrite() : () => {}
+  let res
+  try {
+    res = await fetch(url, init)
+  } catch {
+    endWrite()
+    throw new ApiError(friendlyHttp(0), 0, 'network')
+  }
+  endWrite()
   observeSession(res)
   let data = null
   try {
@@ -84,7 +95,7 @@ export async function api(url, { method = 'GET', body, quiet401 = false, keepali
     if (res.status === 403 && data && data.error === 'PASSWORD_CHANGE_REQUIRED') onPasswordChangeRequired()
     const message =
       (data && (data.message || data.detail)) ||
-      (res.status === 429 ? '嘗試次數過多，請稍後再試。' : `HTTP ${res.status}`)
+      (res.status === 429 ? '嘗試次數過多，請稍後再試。' : friendlyHttp(res.status))
     throw new ApiError(message, res.status, data && (data.error || data.code))
   }
   return data
@@ -98,7 +109,15 @@ export async function apiFetch(url, options = {}) {
   const headers = { ...(options.headers || {}) }
   addWorkspaceLeaseHeaders(url, headers)
   if (method !== 'GET' && method !== 'HEAD') headers['X-CSRFToken'] = await csrfToken()
-  const response = await fetch(url, { cache: 'no-store', ...options, method, headers, credentials: 'same-origin' })
+  const endWrite = method !== 'GET' && method !== 'HEAD' ? beginWrite() : () => {}
+  let response
+  try {
+    response = await fetch(url, { cache: 'no-store', ...options, method, headers, credentials: 'same-origin' })
+  } catch {
+    throw new ApiError(friendlyHttp(0), 0, 'network')
+  } finally {
+    endWrite()
+  }
   observeSession(response)
   if (response.status === 409) {
     const body = await response.clone().json().catch(() => null)
