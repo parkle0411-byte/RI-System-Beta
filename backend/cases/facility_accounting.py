@@ -9,17 +9,12 @@ import json
 import re
 
 
-def objects(value):
-    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+from .shapes import objects   # 2026-12-03: shared copy (cases/shapes.py)
 
 
 def manual_case(payload):
     """2026-10-14 owner decision: settlement is always manual, for every case."""
     return True
-
-
-def schedule_scope(payload, item):
-    return manual_case(payload)
 
 
 def tx_scope(payload, tx):

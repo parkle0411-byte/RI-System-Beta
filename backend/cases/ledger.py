@@ -8,7 +8,7 @@ from .manual_reference import manual_tw_ref_fields
 from .allianz_accounting import FIELDS as ALLIANZ_FIELDS
 from .great_american_accounting import FIELDS as GA_FIELDS
 from .qbe_accounting import FIELDS as QBE_FIELDS
-from .calc.jsnum import get, is_array, js_locale_key_cached, js_or, js_to_number, js_to_string
+from .calc.jsnum import get, js_locale_key_cached, js_or, js_to_number, js_to_string
 from .calc.payment_terms import build_payment_schedule
 
 
@@ -17,8 +17,7 @@ def _text(value):
     return js_to_string(js_or(value, ""))
 
 
-def _objects(value):
-    return [row for row in value if isinstance(row, dict)] if is_array(value) else []
+from .shapes import objects as _objects   # 2026-12-03: shared copy (cases/shapes.py)
 
 
 def ledger_rows(cases, now=None, shared=None):

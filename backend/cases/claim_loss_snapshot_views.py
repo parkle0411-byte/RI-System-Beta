@@ -14,8 +14,7 @@ from .calendar_dates import is_calendar_date
 from .models import Case
 
 
-def error(status, code, message):
-    return Response({'error': code, 'message': message}, status=status)
+from ri_system.api_errors import error_response as error   # 2026-12-03: shared copy, same body and status
 
 
 class ClaimLossSnapshotView(NoStoreMixin, APIView):

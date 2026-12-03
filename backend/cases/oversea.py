@@ -2,10 +2,8 @@
 CLASSES = ('Fine Art', 'Terrorism')
 
 
-def _reinsurer_rows(payload):
-    """2026-12-03: a Reinsurers value that is not a list is reported below as a validation error, never iterated (it was a server error)."""
-    rows = payload.get('reinsurers')
-    return rows if isinstance(rows, list) else []
+# 2026-12-03: a Reinsurers value that is not a list is reported below as a validation error, never iterated (it was a server error).
+from .shapes import list_or_empty
 
 
 def enabled(payload):
@@ -27,7 +25,7 @@ def issues(payload, ready=False):
     if payload.get('newOrRenew', 'New') not in ('New', 'Renew'):
         add('newOrRenew', 'Select New or Renew.')
     from decimal import Decimal, InvalidOperation
-    for field, raw in [('originalPremium', payload.get('originalPremium')), ('premiumAdjustment', payload.get('premiumAdjustment')), *[(f'reinsurers.{i}.brokerageAmount', r.get('brokerageAmount')) for i,r in enumerate(_reinsurer_rows(payload)) if isinstance(r,dict)]]:
+    for field, raw in [('originalPremium', payload.get('originalPremium')), ('premiumAdjustment', payload.get('premiumAdjustment')), *[(f'reinsurers.{i}.brokerageAmount', r.get('brokerageAmount')) for i,r in enumerate(list_or_empty(payload.get('reinsurers'))) if isinstance(r,dict)]]:
         if raw is None or str(raw).strip() == '':
             continue
         try:
@@ -90,7 +88,7 @@ def issues(payload, ready=False):
         if zero_adjustment:
             if payload.get('installmentEnabled'):
                 add('premiumAdjustment', 'A premium adjustment is required for an installment endorsement.')
-            for i, row in enumerate(_reinsurer_rows(payload)):
+            for i, row in enumerate(list_or_empty(payload.get('reinsurers'))):
                 if not isinstance(row, dict):
                     continue
                 try:
@@ -110,7 +108,7 @@ def issues(payload, ready=False):
                 raise ValueError()
         except (TypeError, ValueError):
             add('receiptPaymentDate', 'Receipt / Payment Date must use YYYY-MM-DD.')
-    rows = _reinsurer_rows(payload)
+    rows = list_or_empty(payload.get('reinsurers'))
     if len(rows) != 1:
         add('reinsurers', 'Select one Reinsurance Broker for Oversea Business.')
     for i, row in enumerate(rows):

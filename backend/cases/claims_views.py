@@ -38,8 +38,7 @@ AUDIT_ACTIONS = {"create_claim": "create_claim", "update_reserve": "update_claim
 SNAPSHOT_REASONS = {"create_claim": "claim_created", "update_reserve": "claim_reserve_updated", "update_loss_date": "claim_loss_date_updated", "update_cause": "claim_cause_updated", "update_currency": "claim_currency_updated", "record_payment": "claim_payment_recorded", "correct_payment": "claim_payment_corrected"}
 
 
-def _error(status, code, message, **extra):
-    return Response({"error": code, "message": message, **extra}, status=status)
+from ri_system.api_errors import error_response as _error   # 2026-12-03: shared copy, same body and status
 
 
 def clean_text(value, max_len=1000):

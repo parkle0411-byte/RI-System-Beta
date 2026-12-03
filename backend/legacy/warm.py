@@ -23,6 +23,8 @@ import sys
 import threading
 import time
 
+from ri_system.env_flags import env_on   # 2026-12-03: shared reader of the RI_* switches
+
 log = logging.getLogger(__name__)
 INTERVAL = 30
 ACTIVE_SECONDS = 600
@@ -31,7 +33,7 @@ _wake = threading.Event()
 
 
 def enabled():
-    return os.environ.get('RI_LEGACY_HISTORY_WARM', 'true').strip().lower() != 'false'
+    return env_on('RI_LEGACY_HISTORY_WARM')
 
 
 def in_web_worker():

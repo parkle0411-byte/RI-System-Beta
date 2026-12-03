@@ -55,10 +55,6 @@ def financial_issues(payload):
             if key=='reinsurers' and row.get('name') is not None and not isinstance(row['name'],str):add(field+'.name')
     return issues
 
-def require_readable(payload):
-    issues=financial_issues(payload)
-    if issues:raise ValueError('Case financial data is invalid; amounts are pending confirmation.')
-
 def response_error(payload,status=409):
     issues=financial_issues(payload)
     if not issues:return None

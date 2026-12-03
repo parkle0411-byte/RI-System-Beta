@@ -177,13 +177,3 @@ def collection_change_error(before, after):
                 # 2026-10-21：優先顯示具體原因（例如「先收齊並銷帳所有再保人退款」），沒有才用通用說明
                 return item.get('paymentBlockedReason') or 'Full cash receipts and individual manual settlement must remain valid while the corresponding premium payment or Cedant refund is recorded.'
     return ''
-
-
-def allocation_error(parsed, chosen, details):
-    for uid in {r['caseUid'] for r, d in zip(parsed, chosen) if d.get('refundWholeEndorsement')}:
-        expected = {no: abs(d['outstanding']) for no, d in details[uid].items()
-                    if d.get('refundWholeEndorsement') and abs(d['outstanding']) > .004}
-        selected = {r['txNo']: r['value']/100 for r in parsed if r['caseUid'] == uid}
-        if any(abs(selected.get(no, 0)-value) > .004 for no, value in expected.items()):
-            return 'Select every Cedant refund transaction and record this endorsement refund in full in one remittance.'
-    return ''

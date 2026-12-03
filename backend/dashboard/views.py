@@ -48,8 +48,7 @@ def _now():
     return timezone.now()
 
 
-def _error(status, code, message, **extra):
-    return Response({"error": code, "message": message, **extra}, status=status)
+from ri_system.api_errors import error_response as _error   # 2026-12-03: shared copy, same body and status
 
 
 def _taipei_text(value):

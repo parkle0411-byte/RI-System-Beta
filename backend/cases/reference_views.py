@@ -44,8 +44,7 @@ def schedule_reference_metadata(payload, row):
             'originalInsuredCn': payload.get('originalInsuredCn') or ''}
 
 
-def _error(status, code, message):
-    return Response({'error': code, 'message': message}, status=status)
+from ri_system.api_errors import error_response as _error   # 2026-12-03: shared copy, same body and status
 
 
 def _text(value):

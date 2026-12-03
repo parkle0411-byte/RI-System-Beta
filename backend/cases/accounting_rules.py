@@ -2,8 +2,7 @@
 from .calc.accounting import number_or_zero
 
 
-def objects(value):
-    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+from .shapes import objects   # 2026-12-03: shared copy (cases/shapes.py)
 
 
 def settled_once(payload, no):
@@ -13,19 +12,6 @@ def settled_once(payload, no):
             any(h.get('key') == key and h.get('confirmed') for h in objects(state.get('history'))) or
             bool((state.get('confirmations') or {}).get(key, {}).get('confirmed')) or
             any(t.get('txNo') == no and t.get('settlement') == 'settled' for t in objects(payload.get('transactions'))))
-
-
-def finalized(payload, no):
-    import re
-    state = payload.get('facilityAccounting') or {}
-    if no in state.get('finalizedTransactions', []):
-        return True
-    normalize = lambda value: re.sub(r'-(?:TX|T)[123]([ab]?)(?=-|$)', r'-T*\1', value)
-    for tx in objects(payload.get('transactions')):
-        if str(tx.get('legType') or '').startswith('Leg 3') and (state.get('confirmations') or {}).get('tx:' + tx.get('txNo', ''), {}).get('confirmed'):
-            if no == tx.get('txNo') or normalize(no) == normalize(tx.get('txNo', '')):
-                return True
-    return False
 
 
 def entry_locked(payload, entry):

@@ -9,7 +9,7 @@ import copy
 import re
 
 from .calc.jsnum import (
-    UNDEFINED, civil_from_days, days_from_civil, get, is_array, js_is_integer, js_number_out,
+    UNDEFINED, civil_from_days, days_from_civil, get, is_array, js_number_out,
     js_or, js_spread, js_to_number, js_to_string, js_trim, js_upper, strip_ws_regex,
 )
 
@@ -124,8 +124,7 @@ def reset_shared_payload(payload):
     }
 
 
-def _rows(value):
-    return value if is_array(value) else []
+from .shapes import list_or_empty as _rows   # 2026-12-03: shared copy (cases/shapes.py)
 
 
 def build_endorsement_payload(source_payload, root_tw_ref, existing_count):
@@ -221,8 +220,3 @@ def append_notification(source_payload, notification):
     payload = copy.deepcopy(source_payload)
     payload["accountingNotifications"] = [*_rows(payload.get("accountingNotifications")), notification]
     return payload
-
-
-def is_integer_number(value):
-    number = js_to_number(value)
-    return js_is_integer(number)

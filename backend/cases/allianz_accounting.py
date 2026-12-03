@@ -14,8 +14,7 @@ FIELDS=('allianzFacility','allianzCase','offsetAllowed','cedantReceiptConfirmed'
         'paymentAllowed','paymentBlockedReason','sourceBaseDate','accountingLeadDays')
 
 
-def objects(value):
-    return [r for r in value if isinstance(r,dict)] if isinstance(value,list) else []
+from .shapes import objects   # 2026-12-03: shared copy (cases/shapes.py)
 
 
 def is_allianz(name):

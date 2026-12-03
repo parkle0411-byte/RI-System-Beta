@@ -360,22 +360,6 @@ def report_values(p, period, all_periods=None):
     return premiums,incomes
 
 
-def confirmed_facts(p, key):
-    try:
-        period_key,index=str(key).rsplit(':R',1)
-        period_key=period_key.split(':',1)[1]
-        period=next(r for r in periods(p) if (r['id'] if p.get('installmentEnabled') else 'FULL')==period_key)
-        i=int(index);r=rows(p.get('reinsurers'))[i]
-        premiums,incomes=report_values(p,period)
-        return (p.get('currency'),premiums[i],incomes[i],r.get('name'),r.get('foreignBroker'),
-            p.get('policyFrom'),p.get('policyTo'),
-            period.get('performanceMonth') if p.get('installmentEnabled') else None,
-            [(r.get('personnelId'),r.get('name'),r.get('pct')) for r in rows(p.get('splitParties'))]
-                if p.get('splitEnabled') else (p.get('aePersonnelId'), p.get('ae')) if p.get('aePersonnelId') else p.get('ae'))
-    except (ValueError,IndexError,KeyError,StopIteration):
-        return None
-
-
 def edit_guard(case, p, body, actor, now):
     """Return an error message, or update the candidate with audited, guarded ledger changes."""
     old=case.payload

@@ -11,6 +11,7 @@ from datetime import date
 from django.db import models
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
+from ri_system.env_flags import env_on   # 2026-12-03: shared reader of the RI_* switches
 from ri_system.sorted_fetch import sorted_keys, sorted_rows   # 2026-11-16：先排序編號再讀整筆，單筆很大的舊資料不會讓排序記憶體不足
 from .models import LegacyTransaction
 from .money import number
@@ -200,14 +201,6 @@ def details(p, now=None, schedules=None):
     return result
 
 
-def claim_error(p):
-    if p['legacyData'].get('kind')!='claim': return ''
-    ds=[d for d in details(p).values() if d['cashTracking']=='cash']
-    received=sum(abs(x['paid']) for x in ds if x['paymentDirection']=='receivable')
-    paid=sum(abs(x['paid']) for x in ds if x['paymentDirection']=='payable')
-    return 'Claim payments must not exceed recovered funds including valid offsets.' if paid>received+.004 else ''
-
-
 def _accounting_full(t):
     """One confirmed transaction's Accounting view, rows and (non-historical premium) payment-schedule rows.
 
@@ -291,7 +284,7 @@ class _BitXor(models.Aggregate):
 
 
 def _cache_enabled():
-    return os.environ.get('RI_LEGACY_RESULT_CACHE','true').strip().lower()!='false'
+    return env_on('RI_LEGACY_RESULT_CACHE')
 
 
 def _today():
@@ -331,7 +324,7 @@ def _snapshot_dir():
 
 
 def _snapshot_enabled():
-    return os.environ.get('RI_LEGACY_HISTORY_SNAPSHOT','true').strip().lower()!='false'
+    return env_on('RI_LEGACY_HISTORY_SNAPSHOT')
 
 
 def logic_version():
@@ -481,7 +474,7 @@ _OPEN=OrderedDict()
 
 
 def _open_cache_enabled():
-    return os.environ.get('RI_LEGACY_OPEN_CACHE','true').strip().lower()!='false'
+    return env_on('RI_LEGACY_OPEN_CACHE')
 
 
 def _open_cache_limit():

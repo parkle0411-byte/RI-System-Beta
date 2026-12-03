@@ -611,6 +611,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 | 日期 | 項目 | 備份 | 回復映像標籤 | 驗證摘要 |
 |---|---|---|---|---|
+| 12-03 22:25 | 程式碼整理第 1 批：API 錯誤回應（14 份）、取清單小函式（`cases/shapes.py`）、RI_* 開關讀法（`ri_system/env_flags.py`）改為共用一份；刪除 9 個沒有任何呼叫的函式；行為不變（只換後端，無 migration；回復：`~/RI System/vmopt-1203-work/cleanup1/rollback.sh 20261203_222544`） | `backups/code_cleanup1_20261203_222544/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-code-cleanup1-20261203_222544` | 完整 API 167 組全部通過（含新測試組 code_cleanup_1203 124 項：錯誤回應逐位元組相同、9 個函式已刪、取清單與 RI_* 開關新舊結果相同）；完整畫面測試 714 項通過、0 失敗；部署不改資料 |
 | 12-03 20:29 | Accounting 加速：未結清部分每個 worker 記住（四個資料表變更指紋＋台北日期）、未結清舊資料結果 worker 共用檔（只換後端 accounting_pages.py／ledger.py／warm.py＋新測試組 accounting_open_cache，無 migration；回復：`~/RI System/vmopt-1203-work/acccache/rollback.sh 20261203_202924`） | `backups/accounting_open_cache_20261203_202924/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-accounting-open-cache-20261203_202924` | API 全部 166 套件通過、0 Traceback（新 accounting_open_cache 60：快取開關回應逐位元組相同、各種寫入後立即反映、直接改資料庫 1 分鐘內反映、共用檔；accounting_pages 47、accounting_segments 255、legacy_open_cache 192）；三種刻意弄壞的版本都被抓到；完整畫面回歸 714 PASS、0 FAIL；正式資料副本與瀏覽器原程式逐頁比對 291 頁 0 差異，換頁 0.57–0.74 秒 → 0.02–0.09 秒；部署不改資料 |
 | 12-03 19:03 | 舊資料匯入：已收付保費方的收付日期改用收付編號年月月初（Receive／Pay Date 是 Accounting 提醒日、照舊；只換後端 importer.py＋測試與畫面測試 legacy_import_ui.py，無 migration；回復：`~/RI System/vmopt-1203-work/importdate/rollback.sh 20261203_190342`） | `backups/legacy_premium_refdate_20261203_190342/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-legacy-premium-refdate-20261203_190342` | API 全部 165 套件通過、0 Traceback（legacy_import_web 117，含全部已收付列仍以 Receive／Pay Date 為 Accounting 提醒日）；新測試在舊程式上失敗；完整畫面回歸 714 PASS、0 FAIL（舊資料匯入畫面 11 項）；部署不改既有資料（下次清空重匯才套用） |
 | 12-03 17:36 | 案件存檔：Reinsurers 不是清單時回 400（原本 Swiss CGL SG 與 Oversea 會 500；存檔入口統一檢查，只換後端 views.py／swiss_cgl.py／oversea.py＋兩個測試組，無 migration；回復：`~/RI System/vmopt-1203-work/fix500/rollback.sh 20261203_173621`） | `backups/reinsurers_list_20261203_173621/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-reinsurers-list-20261203_173621` | API 全部 165 套件通過、0 Traceback（cases_api 82、swiss_cgl_sg_cutover 25、oversea_business 99）；新測試在舊程式上失敗；完整畫面回歸 714 PASS、0 FAIL；正式資料副本上 CGL QS／Property QS／Property XOL／Oversea 新增與修改送錯誤格式全部回 400、正確存檔照常；部署不改資料 |
@@ -745,6 +746,8 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - **資料清理（2026-12-02 第七次，業主要求）**：清空舊資料：交易 378 筆（全部是匯入的已確認列，沒有網頁新增的批單／理賠，也沒有有條件更正過的列）、上傳內部標記 1 筆（Excel 未保留）、MDM Insured 全部 294 筆（新系統目前沒有案子，沒有任何 Insured 被使用）、Legacy 操作紀錄 2 筆（保護暫時移除後原樣補回）；沒有 Finance 審核批次，62 筆匯入時已收付的登錄隨交易刪除。Legacy 原因設定 4 筆保留。先在正式資料副本演練通過。備份 `backups/legacy_clear_20261202_152433`；腳本 `~/RI System/legacy-clear-20261202/`。
 
 ## 近期變更
+
+- 2026-12-03：程式碼整理第 1 批（業主 12-03 決定，22:25 部署）：API 錯誤回應改用 `ri_system/api_errors.py`、取清單改用 `cases/shapes.py`、RI_* 開關（沒設定或不是 false 就算開）改用 `ri_system/env_flags.py`；之後新程式請用這三個共用版本，不要再各寫一份。
 
 - 2026-12-03：Accounting 加速——換頁與下拉名單直接用記住的未結清部分（資料有變立即重算），未結清舊資料的計算結果 4 個 worker 共用；畫面內容不變（業主 12-03 決定，20:29 部署）；詳情見 §15「Accounting 未結清部分」。
 

@@ -32,8 +32,7 @@ from .stp import scope as stp_scope, issues as stp_issues
 KINDS = ("cover", "endorsement", "debit", "credit")
 
 
-def _error(status, code, message):
-    return Response({"error": code, "message": message}, status=status)
+from ri_system.api_errors import error_response as _error   # 2026-12-03: shared copy, same body and status
 
 
 def _text(body, key):

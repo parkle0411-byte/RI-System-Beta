@@ -65,16 +65,3 @@ def retention_due(start, now):
     except ValueError:
         deadline = start.replace(year=start.year + 10, day=28)
     return now >= deadline
-
-
-def latest_policy_case(root, endorsements):
-    """Choose the last announced non-reversed endorsement; otherwise the year root.
-
-    The caller supplies the annual root and its endorsements only. Future
-    effective dates do not change this selection. The model's primary key is
-    a stable tiebreaker should legacy data have duplicate sequence values.
-    """
-    published = [item for item in endorsements if item.get('status') in ('posted', 'closed')]
-    if not published:
-        return root
-    return max(published, key=lambda item: (item.get('sequence') or 0, item['id']))

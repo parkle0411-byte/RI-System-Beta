@@ -13,8 +13,7 @@ from ri_system.authz import NoStoreMixin, RIPermission, actor_from
 from .views import visible_cases
 
 
-def error(status, code, message):
-    return Response({'error': code, 'message': message}, status=status)
+from ri_system.api_errors import error_response as error   # 2026-12-03: shared copy, same body and status
 
 
 class CasePersonnelHistoryView(NoStoreMixin, APIView):

@@ -15,6 +15,8 @@ import os
 import threading
 from collections import OrderedDict
 
+from ri_system.env_flags import env_on   # 2026-12-03: shared reader of the RI_* switches
+
 from .calc.payment_terms import taipei_date
 
 _LOCK = threading.Lock()
@@ -22,7 +24,7 @@ _STORE = OrderedDict()
 
 
 def enabled():
-    return os.environ.get("RI_CASE_RESULT_CACHE", "true").strip().lower() != "false"
+    return env_on("RI_CASE_RESULT_CACHE")
 
 
 def _limit():

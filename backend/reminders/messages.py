@@ -177,12 +177,6 @@ def due_kind(item, today, success_dates):
     return ''
 
 
-def _le(value, limit):
-    """JavaScript 的 value <= limit（非數字先轉數字；NaN 比較都是 false）。"""
-    x = js_to_number(value)
-    return x == x and x <= limit
-
-
 # ---------------------------------------------------------------- Signed Slip
 
 def contact_for(case_data, personnel):

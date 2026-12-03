@@ -107,8 +107,7 @@ def visible_account(row, tab):
 
 
 # ---- frontend/src/alpha/accountingRows.js: accountingRows ----
-def _list(value):
-    return value if isinstance(value, list) else []
+from .shapes import list_or_empty as _list   # 2026-12-03: shared copy (cases/shapes.py)
 
 
 def account_rows(body):

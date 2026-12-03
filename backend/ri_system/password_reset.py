@@ -44,8 +44,7 @@ GENERIC = "If the account exists and has an e-mail address, a password reset lin
 REQUEST_ACTOR = {"id": "password-reset", "name": "Password reset request", "role": "system"}
 
 
-def _error(status, code, message):
-    return Response({"error": code, "message": message}, status=status)
+from ri_system.api_errors import error_response as _error   # 2026-12-03: shared copy, same body and status
 
 
 def _eligible(person):
