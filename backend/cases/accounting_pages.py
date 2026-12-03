@@ -290,8 +290,8 @@ def _parties(rows):
     return cedants, reinsurers
 
 
-def party_options(rows, also=({}, {})):
-    cedants, reinsurers = _parties(rows)
+def party_options(rows, also=({}, {}), found=None):
+    cedants, reinsurers = _parties(rows) if found is None else found
     return {"cedants": sorted({**also[0], **cedants}, key=_code_units), "reinsurers": sorted({**also[1], **reinsurers}, key=_code_units)}
 
 
@@ -488,17 +488,130 @@ def recently_used(seconds):
     return used is not None and time.monotonic() - used < seconds
 
 
+# ---- the open part ----
+# 2026-12-03 owner decision (page changes took 0.65-0.9 s): every page / options request rebuilt the open list
+# (new-system accounts and unsettled legacy rows) and its list rows although nothing had changed. They depend only on
+# the four tables the open list reads (ledger Cases, Mark reviewed batches, FX rates, unsettled legacy rows) and on the
+# Taipei date, so each worker keeps them with a change fingerprint of those tables: Cases and legacy rows by count,
+# highest key, version sum and latest update (every save changes them), the small review-batch and FX tables by a
+# content digest of every column. The fingerprint is read before the data, so a save in between only costs one more
+# rebuild. Direct database edits that change neither a version nor an update time are picked up within a minute
+# (OPEN_RECHECK_SECONDS), normally by the background warm-up while the screen is in use (legacy/warm.py).
+# RI_RESULT_CACHE=false (the isolated API tests) rebuilds it on every request, as before.
+# Like the history part it also keeps its dropdown names, the sort keys of each tab and the filtered, sorted rows of
+# recent queries (at most PAGE_LISTS_MAX), so a page change only merges the two sorted lists.
+_OPEN_PART = {}
+_OPEN_PART_LOCK = threading.Lock()
+OPEN_RECHECK_SECONDS = 60
+
+
+def _content_digest(qs):
+    """Count and combined digest of every column of every row (small tables only)."""
+    from django.db.models import Count
+    from django.db.models.expressions import RawSQL
+    from legacy.ledger import _BitXor
+    meta = qs.model._meta
+    columns = ",".join(f"`{meta.db_table}`.`{f.column}`" for f in meta.concrete_fields)
+    found = qs.order_by().aggregate(n=Count("pk"), d=_BitXor(RawSQL(f"CAST(CONV(LEFT(MD5(JSON_ARRAY({columns})),16),16,10) AS UNSIGNED)", [])))
+    return (found["n"], found["d"])
+
+
+def _open_fingerprint():
+    from fxrates.models import FxRate
+    from legacy.models import LegacyTransaction
+    from ri_system.result_cache import table_fingerprint
+    from .accounting_views import LEDGER_STATUSES, _live
+    from .models import Case, FinanceReconciliationBatch
+    return (table_fingerprint(_live(Case.objects.filter(status__in=(*LEDGER_STATUSES, "reversed")))),
+            table_fingerprint(LegacyTransaction.objects.filter(historical=False), version="version"),
+            _content_digest(FinanceReconciliationBatch.objects.all()), _content_digest(FxRate.objects.all()))
+
+
+def _open_body(view, request):
+    """The open list response after the JSON round trip, as the pages use it (rows without the settled history)."""
+    open_body = json_roundtrip(view.list_body(request, "open"))
+    return {"rows": [r for r in account_rows(open_body) if not js_truthy(get(r, "legacyHistorical"))],   # mergeHistory(): open rows, then history
+            "currencies": open_body.get("currencies") or [], "cashBatches": open_body.get("cashBatches") or [],
+            "caseHistories": open_body.get("caseHistories") or {}}
+
+
+def _open_part(view, request, max_age=OPEN_RECHECK_SECONDS):
+    """The open part of this worker (see above); callers must not modify it."""
+    import time
+    from ri_system import result_cache
+    from .calc.payment_terms import taipei_date
+    if not result_cache.enabled():
+        return _open_body(view, request)
+    key = (taipei_date(None), _open_fingerprint())   # before the data
+    with _OPEN_PART_LOCK:
+        hit = _OPEN_PART.get("value") if _OPEN_PART.get("key") == key else None
+        built = _OPEN_PART.get("built", 0)
+    if hit is not None and time.monotonic() - built < max_age:
+        return hit
+    started = time.monotonic()
+    value = _open_body(view, request)
+    with _OPEN_PART_LOCK:
+        _OPEN_PART.clear(); _OPEN_PART.update(key=key, built=started, value=value)
+    return value
+
+
+def _open_memo(opened, name, slot, build):
+    """A value derived from the open part, kept with it (same lifetime); callers must not modify it."""
+    with _OPEN_PART_LOCK:
+        found = opened.get(name, {}).get(slot)
+    if found is None:
+        found = build()
+        with _OPEN_PART_LOCK:
+            store = opened.setdefault(name, {})
+            while len(store) >= PAGE_LISTS_MAX:
+                store.pop(next(iter(store)))
+            store[slot] = found
+    return found
+
+
+def _open_parties(opened):
+    return _open_memo(opened, "memoParties", None, lambda: _parties(opened["rows"]))
+
+
+def _open_keys(opened, tab, now):
+    return _open_memo(opened, "memoKeys", (tab, now), lambda: {id(r): sort_key(r, tab, now) for r in opened["rows"]})
+
+
+def _open_listed(opened, tab, filters, text, now):
+    """Open rows of one query, filtered and in sort order (stable: ties keep the open list's order)."""
+    def build():
+        keys = _open_keys(opened, tab, now)
+        listed = filter_rows(opened["rows"], tab, filters, text)
+        listed.sort(key=lambda r: keys[id(r)])
+        return listed
+    return _open_memo(opened, "memoLists", (tab, repr(sorted(filters.items())), repr(sorted(text.items())), now), build)
+
+
+def warm_open(view, request, max_age):
+    """Background warm-up of the open part, its dropdown names and the sort keys of every tab (the same values the
+    next request would build); nothing to keep when the result cache is off."""
+    from ri_system import result_cache
+    from .calc.payment_terms import taipei_date
+    if not result_cache.enabled():
+        return None
+    opened = _open_part(view, request, max_age)
+    _open_parties(opened)
+    now = taipei_date(None)
+    for tab in TABS:
+        _open_keys(opened, tab, now)
+    return opened
+
+
 def _merged(view, request):
     """Rows in the browser's former order: the open list response first, then the settled history (as it was merged)."""
-    open_body = json_roundtrip(view.list_body(request, "open"))
+    opened = _open_part(view, request)
     history = _history_part(view, request)
-    open_rows = [r for r in account_rows(open_body) if not js_truthy(get(r, "legacyHistorical"))]   # mergeHistory(): open rows, then history
-    currencies = sorted({*map(js_to_string, open_body.get("currencies") or []), *map(js_to_string, history["currencies"])}, key=_code_units)
-    batches = {b.get("batchId"): b for b in open_body.get("cashBatches") or []}
+    currencies = sorted({*map(js_to_string, opened["currencies"]), *map(js_to_string, history["currencies"])}, key=_code_units)
+    batches = {b.get("batchId"): b for b in opened["cashBatches"]}
     for batch_id, batch in history["batches"].items():
         batches[batch_id] = batch
-    case_histories = {**(open_body.get("caseHistories") or {}), **history["caseHistories"]}
-    return open_rows, currencies, batches, case_histories, history
+    case_histories = {**opened["caseHistories"], **history["caseHistories"]}
+    return opened, currencies, batches, case_histories, history
 
 
 def _filters(params):
@@ -515,11 +628,11 @@ def _error(code, message):
 def page_response(view, request):
     from .calc.payment_terms import taipei_date
     params = request.query_params
-    open_rows, currencies, batches, case_histories, history = _merged(view, request)
+    opened, currencies, batches, case_histories, history = _merged(view, request)
     import time
     with _HISTORY_LOCK:
         _HISTORY["used"] = time.monotonic()   # the warm-up does the minute content check while the screen is in use
-    options = {**party_options(open_rows, _history_parties(history)), "currencies": currencies}
+    options = {**party_options(opened["rows"], _history_parties(history), _open_parties(opened)), "currencies": currencies}
     if params.get("view") == "options":
         return Response(json_roundtrip({"ok": True, "options": options}))
     tab = params.get("tab", "")
@@ -533,9 +646,10 @@ def page_response(view, request):
     filters, text = _filters(params)
     now = taipei_date(None)
     # Stable sort of (open rows, then history rows already in order) gives the same order as sorting all rows at once.
-    listed = filter_rows(open_rows, tab, filters, text) + _history_listed(history, tab, filters, text, now)
-    cached = _history_keys(history, tab, now)
-    listed.sort(key=lambda r: cached.get(id(r)) or sort_key(r, tab, now))
+    # 2026-12-03: both lists are kept already sorted, so this sort only merges them (open rows first on equal keys).
+    listed = _open_listed(opened, tab, filters, text, now) + _history_listed(history, tab, filters, text, now)
+    cached, opened_keys = _history_keys(history, tab, now), _open_keys(opened, tab, now)
+    listed.sort(key=lambda r: opened_keys.get(id(r)) or cached.get(id(r)) or sort_key(r, tab, now))
     total = len(listed)
     shown = listed[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
     wanted = set()

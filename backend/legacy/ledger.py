@@ -354,7 +354,8 @@ def _results_file():
 
 
 def _snapshot_kind(path):
-    return 'part' if path.name.endswith('-part.pickle.z') else 'results'
+    name=path.name
+    return 'part' if name.endswith('-part.pickle.z') else 'open' if name.endswith('-open.pickle.z') else 'results'
 
 
 def _read_snapshot(path):
@@ -494,6 +495,46 @@ def _row_digest():
     return RawSQL('MD5(JSON_ARRAY('+','.join(f'`{table}`.`{c}`' for c in columns)+'))',[])
 
 
+# ---- 2026-12-03 業主決定（部署後每個 worker 第一次打開 Accounting 約 2.9 秒）：未結清結果也存一份共用檔 ----
+# 部署、重啟或過了台北午夜後，4 個 worker 原本各自把 855 筆未結清舊資料全部重算一次。現在缺少的筆數達
+# _OPEN_SHARE_MIN 時，先讀同一容器的共用檔（鑰匙同上：該列內容指紋＋台北日期，檔名含日期與計算程式版本），
+# 只有檔案裡也沒有的才計算；拿到檔案鎖的 worker 計算並寫回，其他 worker 等它算完直接讀檔。平常存檔只改到
+# 少數幾列，直接在本 worker 計算，不讀寫檔案。RI_LEGACY_HISTORY_SNAPSHOT=false 時不使用共用檔。
+_OPEN_SHARE_MIN=50
+
+
+def _open_file(today):
+    return _snapshot_dir()/f'{logic_version()}-{today}-open.pickle.z'
+
+
+def _open_compute(qs,uids,into):
+    for start in range(0,len(uids),500):
+        # 指紋與資料在同一個查詢取得：存進快取的結果一定對應它自己的內容指紋。
+        for t in qs.filter(pk__in=uids[start:start+500]).annotate(row_digest=_row_digest()):
+            into[t.uid]=(t.row_digest,_accounting_full(t))
+
+
+def _open_shared(qs,order,found,missing,today,fresh):
+    """Fill fresh with the shared file's results of the missing rows (same digest); compute and write back the rest
+    when still many are missing."""
+    path=_open_file(today);digest_of=dict(order)
+    def take():
+        stored=_read_snapshot(path) if path.exists() else None
+        if isinstance(stored,dict):
+            for uid in missing:
+                item=stored.get(uid)
+                if uid not in fresh and isinstance(item,tuple) and len(item)==2 and item[0]==digest_of[uid]:
+                    fresh[uid]=item
+    take()
+    if sum(uid not in fresh for uid in missing)<_OPEN_SHARE_MIN:return
+    with snapshot_lock('.open.lock'):   # one worker computes; the others wait and then read its file
+        take()
+        rest=[uid for uid in missing if uid not in fresh]
+        if rest:   # nothing left when another worker has just written them
+            _open_compute(qs,rest,fresh)
+            _write_snapshot(path,{uid:(digest,found[uid]) if uid in found else fresh[uid] for uid,digest in order if uid in found or uid in fresh})
+
+
 def _open_results():
     """未結清舊資料每筆的 (uid, view, rows, schedule_rows)，依 reference、uid 排序。"""
     qs=accounting_queryset().filter(historical=False)
@@ -512,10 +553,9 @@ def _open_results():
                 _OPEN.move_to_end((uid,digest,today));found[uid]=hit
     missing=[uid for uid,_ in order if uid not in found]
     fresh={}
-    for start in range(0,len(missing),500):
-        # 指紋與資料在同一個查詢取得：存進快取的結果一定對應它自己的內容指紋。
-        for t in qs.filter(pk__in=missing[start:start+500]).annotate(row_digest=_row_digest()):
-            fresh[t.uid]=(t.row_digest,_accounting_full(t))
+    if len(missing)>=_OPEN_SHARE_MIN and _snapshot_enabled():
+        _open_shared(qs,order,found,missing,today,fresh)
+    _open_compute(qs,[uid for uid in missing if uid not in fresh],fresh)
     limit=_open_cache_limit()
     if fresh and limit:
         with _OPEN_LOCK:

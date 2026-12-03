@@ -13,6 +13,9 @@ request within the last 10 minutes), does the once-a-minute content check, so re
 The heavy calculation itself is shared through legacy.ledger's snapshot file and the converted part through
 cases.accounting_pages' snapshot file, so only one worker computes and the others read the result. The thread
 only reads: it builds the same caches the first request would build. RI_LEGACY_HISTORY_WARM=false switches it off.
+2026-12-03 (owner): it also builds the open part of the Accounting pages (new-system accounts and unsettled legacy
+rows; the unsettled legacy results are shared through legacy.ledger's open snapshot file) at the same moments, and
+while the screen is in use rebuilds it before its one-minute recheck falls due, so page requests do not wait for it.
 """
 import logging
 import os
@@ -47,8 +50,9 @@ def warm_once(max_age=None):
     from cases import accounting_pages
     from cases.accounting_views import AccountingView
     request = Request(RequestFactory().get('/api/accounting', {'view': 'options'}))
-    request.ri_principal = None   # no user: the history part never depends on who asks (scope is computed, not used)
+    request.ri_principal = None   # no user: neither part depends on who asks (scope is computed, not used)
     accounting_pages.warm_history(AccountingView(), request, accounting_pages.RECHECK_SECONDS if max_age is None else max_age)
+    accounting_pages.warm_open(AccountingView(), request, accounting_pages.OPEN_RECHECK_SECONDS - INTERVAL / 2)
 
 
 def _state():
