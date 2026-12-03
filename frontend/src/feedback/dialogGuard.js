@@ -60,6 +60,3 @@ export function installDialogGuard() {
     if (openDialogs().some((d) => d.dataset[DIRTY] === '1')) { event.preventDefault(); event.returnValue = '' }
   })
 }
-
-// 儲存成功後呼叫：把目前打開的視窗標為已存（視窗接著通常會被頁面關掉）
-export function markDialogsSaved() { openDialogs().forEach((d) => { delete d.dataset[DIRTY] }) }

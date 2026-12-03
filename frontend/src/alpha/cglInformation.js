@@ -1,3 +1,4 @@
+import { hasText } from './hasText.js'   // 2026-12-03: shared copy of the local filled()
 import { ALL_CURRENCIES } from './currencies'
 import { newCgl, businessText, placingExtraIssues } from './placingRules'
 import { swissCglScope } from './swissCgl'
@@ -26,7 +27,7 @@ export function cglInformationIssues(payload) {
   const info = payload?.cglInformation || {}
   const issues = []
   const add = (key, label) => issues.push({ field: 'cglInformation.' + key, label })
-  const filled = value => value != null && String(value).trim() !== ''
+  const filled = hasText
   if (!CGL_POLICY_FORMS.includes(info.policyForm)) add('policyForm', 'Policy Form')
   if (info.policyForm === 'Claims-Made Form') {
     issues.push(...retroactiveIssues(info))

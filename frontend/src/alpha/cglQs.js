@@ -1,8 +1,9 @@
+import { hasText } from './hasText.js'   // 2026-12-03: shared copy of the local filled()
 import { allSumInsuredFacility } from './sumInsured.js'
 import { isStandardCgl } from './cglInformation'
 
 export const cglQsScope = p => isStandardCgl(p) && ['QS', 'FACULTATIVE'].includes(String(p?.reinsuranceStructure || '').toUpperCase())
-const filled = v => v !== null && v !== undefined && String(v).trim() !== ''
+const filled = hasText
 const n = v => filled(v) && Number.isFinite(Number(v)) ? Number(v) : null
 const days = v => n(v) !== null && Number.isInteger(n(v)) && n(v) >= 15
 

@@ -1,3 +1,4 @@
+import { hasText } from './hasText.js'   // 2026-12-03: shared copy of the local filled()
 export const cglXolScope = p => String(p?.classOfBusiness || '').trim().toLowerCase() === 'commercial general liability' && String(p?.reinsuranceStructure || '').trim().toUpperCase() === 'XOL'
 export const retentionKinds = ['Deductible', 'Self-Insured Retention']
 export function emptyCglXol() {
@@ -13,7 +14,7 @@ export function cglXolIssues(p) {
   if (!['TWD','USD'].includes(p.currency)) add('currency','CGL XOL Currency must be TWD or USD.')
   if (p.splitEnabled && ![[40,60],[70,30]].some(pair=>pair.every((value,i)=>Number(p.splitParties?.[i]?.pct)===value))) add('splitParties','Reinsurance Staff / Other Staff split must be 40% / 60% or 70% / 30%.')
   const named=(p.reinsurers || []).filter(r=>String(r.name||'').trim()), pure=named.length>0 && named.every(r=>/\(Facility\)\s*$/i.test(r.name))
-  const filled=value=>value != null && String(value).trim()!==''
+  const filled=hasText
   for (const [key,label] of [['subjectivities','Subjectivities'],['taxPct','Cedant Tax'],['paymentTermsDays','Cedant Collection Days']]) if(!filled(p[key])) add(key,label+' is required.')
   if (!pure) for (const [key,label] of [['reinsuredRetention','Reinsured’s Retention'],['expressWarranties','Express Warranties'],['conditionsPrecedent','Conditions Precedent']]) if(!filled(p[key])) add(key,label+' is required.')
   const days=value=>filled(value) && Number.isInteger(Number(value)) && Number(value)>=15

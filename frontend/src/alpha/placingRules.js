@@ -1,3 +1,4 @@
+import { hasText } from './hasText.js'   // 2026-12-03: shared copy of the local filled()
 export const PLACING_RULES_VERSION = 'placing-qs-20261028-v1'
 export const BUSINESS_OPTIONS = ['Manufacturer', 'Distributor', 'Importer', 'Exporter', 'Other']
 export const REGION_OPTIONS = ['USA/Canada', 'Rest of World', 'Other']
@@ -6,7 +7,7 @@ export const newCgl = p => placingRulesEnabled(p) && p.classOfBusiness === 'Comm
 export const ordinaryPlacement = p => !(p?.reinsurers || []).some(r => r?.name) || (p?.reinsurers || []).some(r => r?.name && !/\(Facility\)\s*$/i.test(r.name))
 export const propertyExtraFields = p => placingRulesEnabled(p) && ['Property', 'Electronic Equipment'].includes(p.classOfBusiness) && ordinaryPlacement(p)
 export const businessText = info => (info?.insuredBusinessSelections || []).map(x => x === 'Other' ? info.insuredBusinessOther || '' : x).join('\n')
-const filled = x => x != null && String(x).trim() !== ''
+const filled = hasText
 
 export function placingExtraIssues(p) {
   if (!placingRulesEnabled(p)) return []

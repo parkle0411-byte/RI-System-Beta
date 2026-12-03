@@ -1,3 +1,4 @@
+import { hasText } from './hasText.js'   // 2026-12-03: shared copy of the local filled()
 const nameKey = value => value.replace(/[A-Z]/g, c => c.toLowerCase())
 export const RECALL_CURRENCIES = ['TWD', 'USD', 'EUR', 'JPY', 'GBP', 'HKD', 'MYR']
 export const RECALL_EVENTS = ['Defect', 'Malicious Product Tampering', 'Product Extortion', 'Government Recall']
@@ -46,7 +47,7 @@ export function productRecallDraftIssues(p) {
 export function productRecallIssues(p) {
   if (!recallScope(p)) return []
   const issues = [], risk = p.productRecall || {}, add = (field, label) => issues.push({ field, label })
-  const filled = value => value != null && String(value).trim() !== ''
+  const filled = hasText
   const number = value => filled(value) && Number.isFinite(Number(value)) ? Number(value) : null
   const limit = number(p.limitOfLiability)
   if (!['USD', 'TWD'].includes(p.currency)) add('currency', 'Product Recall currency must be TWD or USD')

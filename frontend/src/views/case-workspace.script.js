@@ -1,4 +1,5 @@
 import { isStp, stpIssues } from '../alpha/stp'
+import { hasText } from '../alpha/hasText.js'   // 2026-12-03: shared copy of the local filled()
 import { applyEquipmentType, equipmentCoverageIssues, equipmentCoverageRows } from '../alpha/equipmentCoverage'
 import { overseaEnabled, overseaClasses, overseaIssues } from '../alpha/oversea.js'
 import { initializeConstruction, constructionText, constructionIssues, constructionScope } from '../alpha/construction'
@@ -498,7 +499,7 @@ export function useCaseWorkspace() {
   function missingDebitInstallmentAllocation(caseData) {
     if (caseData?.installmentEnabled !== true || !['QS', 'XOL'].includes(String(caseData?.reinsuranceStructure || '').trim())) return false
     const installments = Array.isArray(caseData?.performanceInstallments) ? caseData.performanceInstallments : []
-    const filled = (value) => Boolean(String(value ?? '').trim())
+    const filled = hasText
     return installments.length > 0 && installments.some(row => !filled(row?.premium) && !filled(row?.ratio))
   }
   function invalidDebitInstallmentAllocation(caseData) {
@@ -1783,29 +1784,13 @@ export function useCaseWorkspace() {
     const add = (label) => issues.push(label)
     if (!value.parentTwRef && requiresManualTwRef(value) && !filled(value?.manualTwRef)) add('TW Ref. (for AUW)')
     if (!Number.isInteger(Number(value?.ownerPersonnelId)) || Number(value.ownerPersonnelId) < 1) add('Case Owner');
-    ;[
-      ['reinsuranceStructure', 'Reinsurance type'], ['ae', 'Account Executive'], ['currency', 'Currency'],
-      ['classOfBusiness', 'Class'], ['newOrRenew', 'New / Renew'], ['type', 'Type'],
-      ['reinsured', 'Reinsured'], ['originalInsured', 'Original insured (EN)'],
-      ['policyFrom', 'Effective date'], ['policyTo', 'Expiration date'], ['interest', 'Interest']
-    ].forEach(([field, label]) => { if (field === 'type' && isStandardCgl(value) || field === 'interest' && fixedFacilityInterest(value)) return; if (!filled(value?.[field])) add(label) })
-    if (filled(value?.parentTwRef)) {
-      if (!filled(value?.endoEffectiveDate)) add('Endorsement effective date')
-      if (!Array.isArray(value?.endoTypes) || !value.endoTypes.length) add('At least one endorsement type')
-      if (!filled(value?.endoText)) add('Endorsement wording')
-    }
-    const situations = Array.isArray(value?.situations) ? value.situations : []
-    if (!situations.length && !recallScope(value) && !cglXolScope(value)) add(isStandardCgl(value) ? 'Principal Address' : 'Situation')
-    situations.forEach((row, index) => {
-      if ((recallScope(value) || cglXolScope(value)) && !filled(row?.address) && !filled(row?.postcode)) return
-      if (!filled(row?.address)) add(isStandardCgl(value) ? `Principal Address ${index + 1}` : `Situation ${index + 1} Risk Address`)
-      if (!validPostcode(row?.postcode, value)) add(`${isStandardCgl(value) ? 'Principal Address' : 'Situation'} ${index + 1} Postcode`)
-    })
+    basicRequiredIssues(value).forEach(add)
+    if (filled(value?.parentTwRef)) endorsementIssues(value).forEach(add)
+    situationIssues(value, Array.isArray(value?.situations) ? value.situations : []).forEach(add)
     const reinsurers = Array.isArray(value?.reinsurers) ? value.reinsurers : []
     if (!reinsurers.length) add('Schedule of Security')
     reinsurers.forEach((row, index) => {
-      if (!filled(row?.name)) add(`Reinsurer ${index + 1}`)
-      if (!filled(row?.sharePct)) add(`Reinsurer ${index + 1} Order hereon`)
+      reinsurerNameShareIssues(row, index).forEach(add)
       if (!overseaEnabled(value) && !filled(row?.premium)) add(`Reinsurer ${index + 1} Premium`)
       if (!overseaEnabled(value) && !cglXolScope(value) && !filled(row?.riCommPct)) add(`Reinsurer ${index + 1} Deductions`)
       if (!overseaEnabled(value) && !filled(row?.taxPct)) add(`Reinsurer ${index + 1} Tax`)
@@ -1835,16 +1820,7 @@ export function useCaseWorkspace() {
     cglRiskDetailsIssues(value).forEach(issue => add(issue.label))
     cglInformationIssues(value).forEach(issue => add(issue.label))
     cglAggregateIssues(value).forEach(issue => add(issue.label))
-    if (!filled(value?.lossAdvisedDate)) add('Loss record advised by broker on')
-    if (!validLossRecordYears(value?.lossRecordYears, value)) add('Loss history years')
-    const lossRecord = Array.isArray(value?.lossRecord) ? value.lossRecord : []
-    if (filled(value?.lossRecordYears) && Number(value.lossRecordYears) === 0 && lossRecord.length) add('Loss Record must be empty when loss history years is 0')
-    lossRecord.forEach((row, index) => {
-      if (!filled(row?.date)) add(`Loss ${index + 1} Date of Loss`)
-      if (!filled(row?.cause)) add(`Loss ${index + 1} Cause`)
-      if (!filled(row?.lossPaid)) add(`Loss ${index + 1} Loss Amount`)
-    });
-    claimLossSnapshotIssues(value).forEach(add);
+    lossIssues(value, Array.isArray(value?.lossRecord) ? value.lossRecord : []).forEach(add);
     [['originalPremium', '100% Premium']]
       .forEach(([field, label]) => { if (!filled(value?.[field])) add(label) })
     if (value?.installmentEnabled) {
@@ -1876,6 +1852,56 @@ export function useCaseWorkspace() {
     propertyIssues(value).forEach(issue => add(issue.label))
     issues.push(...constructionIssues(value).map(i=>i.label))
     return adjustClientIssues(value, issues.concat(shareClientIssues(value, storedValue).map(i => i.label)), true)
+  }
+
+  // 2026-12-03 程式碼整理（業主決定）：Review（collectRequiredIssues）和 Announce（collectPayloadAnnounceIssues）完全相同的檢查只寫一份。
+  // 每個函式只回傳訊息（照原本順序）；放在哪一區、前後還要檢查什麼，仍由兩邊各自決定。
+  const BASIC_REQUIRED_FIELDS = [
+    ['reinsuranceStructure', 'Reinsurance type'], ['ae', 'Account Executive'], ['currency', 'Currency'],
+    ['classOfBusiness', 'Class'], ['newOrRenew', 'New / Renew'], ['type', 'Type'],
+    ['reinsured', 'Reinsured'], ['originalInsured', 'Original insured (EN)'],
+    ['policyFrom', 'Effective date'], ['policyTo', 'Expiration date'], ['interest', 'Interest']
+  ]
+  function basicRequiredIssues(value) {
+    const labels = []
+    BASIC_REQUIRED_FIELDS.forEach(([field, label]) => { if (field === 'type' && isStandardCgl(value) || field === 'interest' && fixedFacilityInterest(value)) return; if (!filled(value?.[field])) labels.push(label) })
+    return labels
+  }
+  function endorsementIssues(value) {
+    const labels = []
+    if (!filled(value?.endoEffectiveDate)) labels.push('Endorsement effective date')
+    if (!Array.isArray(value?.endoTypes) || !value.endoTypes.length) labels.push('At least one endorsement type')
+    if (!filled(value?.endoText)) labels.push('Endorsement wording')
+    return labels
+  }
+  function situationIssues(value, situations) {
+    const labels = []
+    if (!situations.length && !recallScope(value) && !cglXolScope(value)) labels.push(isStandardCgl(value) ? 'Principal Address' : 'Situation')
+    situations.forEach((row, index) => {
+      if ((recallScope(value) || cglXolScope(value)) && !filled(row?.address) && !filled(row?.postcode)) return
+      if (!filled(row?.address)) labels.push(isStandardCgl(value) ? `Principal Address ${index + 1}` : `Situation ${index + 1} Risk Address`)
+      if (!validPostcode(row?.postcode, value)) labels.push(`${isStandardCgl(value) ? 'Principal Address' : 'Situation'} ${index + 1} Postcode`)
+    })
+    return labels
+  }
+  function reinsurerNameShareIssues(row, index) {
+    const labels = []
+    if (!filled(row?.name)) labels.push(`Reinsurer ${index + 1}`)
+    if (!filled(row?.sharePct)) labels.push(`Reinsurer ${index + 1} Order hereon`)
+    return labels
+  }
+  function lossIssues(value, lossRecord) {
+    const labels = []
+    if (!filled(value?.lossAdvisedDate)) labels.push('Loss record advised by broker on')
+    if (!validLossRecordYears(value?.lossRecordYears, value)) labels.push('Loss history years')
+    if (filled(value?.lossRecordYears) && Number(value.lossRecordYears) === 0 && lossRecord.length) labels.push('Loss Record must be empty when loss history years is 0')
+    lossRecord.forEach((row, index) => {
+      if (!filled(row?.date)) labels.push(`Loss ${index + 1} Date of Loss`)
+      if (!filled(row?.cause)) labels.push(`Loss ${index + 1} Cause`)
+      if (!filled(row?.lossPaid)) labels.push(`Loss ${index + 1} Loss Amount`)
+    })
+    labels.push(...claimLossSnapshotIssues(value))
+    return labels
   }
 
   function validPostcode(value, caseData = draft) { if((cglQsScope(caseData) || cglXolScope(caseData) || recallScope(caseData)) && !filled(value))return true; return (propertyScope(caseData) || caseData?.classOfBusiness === 'Stock Throughput') ? propertyPostcode(value) : /^\d{3,6}$/.test(String(value || '').trim()) }
@@ -1947,29 +1973,12 @@ export function useCaseWorkspace() {
     if (relaxedDraft.value) premiumInputErrors(draft, editingAccountingBaseline.value).forEach(label => add('cedantPremium', label))
     ;[...cglQsIssues(draft),...propertyQsCurrencyIssues(draft),...(relaxedDraft.value ? draftFormatIssues(draft) : [])].forEach(issue=>add(issue.field.startsWith('performanceInstallments') || ['originalPremium','riCommPct','taxPct','paymentTermsDays'].includes(issue.field) ? 'cedantPremium' : issue.field.startsWith('loss') ? 'information' : issue.field.startsWith('reinsurers') ? 'security' : issue.field==='splitParties' ? 'split' : 'risk',issue.label))
     if (!draft.parentTwRef && hasManualTwRefReinsurer.value && !filled(draft.manualTwRef)) add('security', 'TW Ref. (for AUW)')
-    ;[
-      ['reinsuranceStructure', 'Reinsurance type'], ['ae', 'Account Executive'], ['currency', 'Currency'],
-      ['classOfBusiness', 'Class'], ['newOrRenew', 'New / Renew'], ['type', 'Type'],
-      ['reinsured', 'Reinsured'], ['originalInsured', 'Original insured (EN)'],
-      ['policyFrom', 'Effective date'], ['policyTo', 'Expiration date'], ['interest', 'Interest']
-    ].forEach(([key, label]) => { if (key === 'type' && isCglInformation.value || key === 'interest' && fixedFacilityInterest(draft)) return; if (!filled(draft[key])) add('risk', label) })
-    if (draft.parentTwRef) {
-      if (!filled(draft.endoEffectiveDate)) add('risk', 'Endorsement effective date')
-      if (!Array.isArray(draft.endoTypes) || !draft.endoTypes.length) add('risk', 'At least one endorsement type')
-      if (!filled(draft.endoText)) add('risk', 'Endorsement wording')
-    }
-    if (!draft.situations.length && !recallScope(draft) && !cglXolScope(draft)) add('risk', isCglInformation.value ? 'Principal Address' : 'Situation')
-    draft.situations.forEach((row, index) => {
-      if ((recallScope(draft) || cglXolScope(draft)) && !filled(row.address) && !filled(row.postcode)) return
-      if (!filled(row.address)) add('risk', isCglInformation.value ? `Principal Address ${index + 1}` : `Situation ${index + 1} Risk Address`)
-      if (!validPostcode(row.postcode)) add('risk', `${isCglInformation.value ? 'Principal Address' : 'Situation'} ${index + 1} Postcode`)
-    })
+    basicRequiredIssues(draft).forEach(label => add('risk', label))
+    if (draft.parentTwRef) endorsementIssues(draft).forEach(label => add('risk', label))
+    situationIssues(draft, draft.situations).forEach(label => add('risk', label))
 
     if (!draft.reinsurers.length) add('security', 'Schedule of Security')
-    draft.reinsurers.forEach((row, index) => {
-      if (!filled(row.name)) add('security', `Reinsurer ${index + 1}`)
-      if (!filled(row.sharePct)) add('security', `Reinsurer ${index + 1} Order hereon`)
-    })
+    draft.reinsurers.forEach((row, index) => reinsurerNameShareIssues(row, index).forEach(label => add('security', label)))
 
     if (!filled(draft.limitOfLiability)) add('terms', liabilityLimitLabel(draft))
     if (!recallScope(draft) && !cglXolScope(draft) && !filled(draft.deductibles)) add('terms', 'Deductibles')
@@ -2001,15 +2010,7 @@ export function useCaseWorkspace() {
     cglRiskDetailsIssues(draft).forEach(issue => add('risk', issue.label))
     cglInformationIssues(draft).forEach(issue => add('information', issue.label))
     cglAggregateIssues(draft).forEach(issue => add('terms', issue.label))
-    if (!filled(draft.lossAdvisedDate)) add('loss', 'Loss record advised by broker on')
-    if (!validLossRecordYears(draft.lossRecordYears, draft)) add('loss', 'Loss history years')
-    if (filled(draft.lossRecordYears) && Number(draft.lossRecordYears) === 0 && draft.lossRecord.length) add('loss', 'Loss Record must be empty when loss history years is 0')
-    draft.lossRecord.forEach((row, index) => {
-      if (!filled(row.date)) add('loss', `Loss ${index + 1} Date of Loss`)
-      if (!filled(row.cause)) add('loss', `Loss ${index + 1} Cause`)
-      if (!filled(row.lossPaid)) add('loss', `Loss ${index + 1} Loss Amount`)
-    });
-    claimLossSnapshotIssues(draft).forEach(label => add('loss', label))
+    lossIssues(draft, draft.lossRecord).forEach(label => add('loss', label))
 
     ;[
       ['originalPremium', '100% Premium'],

@@ -1,3 +1,4 @@
+import { hasText } from './hasText.js'   // 2026-12-03: shared copy of the local filled()
 import { allSumInsuredFacility } from './sumInsured.js'
 // Confirmed Property / QS / PD Original rules, 2026-10-22.
 import { financialIssues, pendingTotals } from './dataIntegrity.js'
@@ -19,7 +20,7 @@ export const perReinsurer=p=>p?.premiumLedgerLayout==='per-reinsurer-v1' || (!p?
 
 export const propertyPostcode = value => /^(?=.*[A-Za-z0-9])[A-Za-z0-9 -]+$/.test(String(value ?? '').trim())
 const n = v => Number(String(v ?? '').replace(/,/g, '')) || 0
-const filled = v => v !== null && v !== undefined && String(v).trim() !== ''
+const filled = hasText
 // Exact decimal ratios: binary floating point must never decide a half-cent.
 const gcd = (a,b) => b ? gcd(b,a%b) : (a<0n?-a:a)
 const ratio = (a,b=1n) => { const g=gcd(a,b)||1n;return [a/g,b/g] }

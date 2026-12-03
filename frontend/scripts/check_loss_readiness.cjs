@@ -14,19 +14,21 @@ const context = {
   requiresManualTwRef: () => false, isAuwReinsurer: () => false,
 };
 vm.createContext(context);
+// 2026-12-03: shared hasText() used by several modules below (their import lines are removed before loading).
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/hasText.js'), 'utf8').replace(/export /g, ''), context);
 vm.runInContext('(function(){' + fs.readFileSync(path.join(__dirname, '../src/alpha/stp.js'), 'utf8').replace(/export /g, '') + '\nObject.assign(globalThis,{isStp,stpIssues});})()', context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/oversea.js'), 'utf8').replace(/export /g, ''), context);
 vm.runInContext('(function(){'+fs.readFileSync(path.join(__dirname,'../src/alpha/construction.js'),'utf8').replace(/export /g,'')+'\nObject.assign(globalThis,{constructionIssues,constructionScope,constructionText,initializeConstruction});})()',context);
-vm.runInContext("(function(){" + fs.readFileSync(path.join(__dirname, "../src/alpha/placingRules.js"), "utf8").replace(/export /g, "") + "\nObject.assign(globalThis,{placingRulesEnabled,newCgl,adjustClientIssues,shareClientIssues,placingExtraIssues,businessText});})()", context);
+vm.runInContext("(function(){" + fs.readFileSync(path.join(__dirname, "../src/alpha/placingRules.js"), "utf8").replace(/^import .*$/gm, "").replace(/export /g, "") + "\nObject.assign(globalThis,{placingRulesEnabled,newCgl,adjustClientIssues,shareClientIssues,placingExtraIssues,businessText});})()", context);
 vm.runInContext('(function(){' + fs.readFileSync(path.join(__dirname, '../src/alpha/endorsementRules.js'), 'utf8').replace(/^import .*$/gm, '').replace(/export /g, '') + '\nObject.assign(globalThis,{insuranceIssues});})()', context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/facilitySelection.js'), 'utf8').replace(/export /g, ''), context);
 vm.runInContext('(function(){' + fs.readFileSync(path.join(__dirname, '../src/alpha/dataIntegrity.js'), 'utf8').replace(/^import .*$/gm, '').replace(/export /g, '') + '\nObject.assign(globalThis,{financialIssues,pendingTotals});})()', context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/propertyOriginal.js'), 'utf8').replace(/^import .*$/gm, '').replace(/export /g, ''), context);
 vm.runInContext('(function(){' + fs.readFileSync(path.join(__dirname, '../src/alpha/lib/accounting.js'), 'utf8').replace(/^import .*$/gm, '').replace(/export /g, '') + '\nObject.assign(globalThis,{premiumInputErrors});})()', context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/swissCgl.js'), 'utf8').replace(/export /g, ''), context);
-vm.runInContext('(function(){' + fs.readFileSync(path.join(__dirname, '../src/alpha/cglXol.js'), 'utf8').replace(/export /g, '') + '\nObject.assign(globalThis,{cglXolScope,cglXolIssues,emptyCglXol});})()', context);
+vm.runInContext('(function(){' + fs.readFileSync(path.join(__dirname, '../src/alpha/cglXol.js'), 'utf8').replace(/^import .*$/gm, '').replace(/export /g, '') + '\nObject.assign(globalThis,{cglXolScope,cglXolIssues,emptyCglXol});})()', context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/cglRetroactive.js'), 'utf8').replace(/export /g, ''), context);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/productRecall.js'), 'utf8').replace(/export /g, ''), context);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/productRecall.js'), 'utf8').replace(/^import .*$/gm, '').replace(/export /g, ''), context);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/alpha/claimLossSnapshots.js'), 'utf8').replace(/export /g, ''), context);
 // 2026-11-18: the shared currency list (cglInformation.js imports it).
 vm.runInContext('(function(){' + fs.readFileSync(path.join(__dirname, '../src/alpha/currencies.js'), 'utf8').replace(/export /g, '') + '\nObject.assign(globalThis,{ALL_CURRENCIES,FX_CURRENCIES});})()', context);
