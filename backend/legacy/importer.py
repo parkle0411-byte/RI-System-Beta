@@ -6,7 +6,10 @@ Class codes come from Master Data Management (PD = PF Property; 2026-11-16). Set
 - a cash leg is settled when its Register receipt/payment number is filled
   (Cedant Receipt No / Cedant Payment No for the Cedant leg; Reinsurer Receipt No /
   Reinsurer Payment No. for the reinsurer leg); its number becomes the Accounting Dept. Ref.
-  of a receipt/payment registration dated Receive Date (receipts) or Pay Date (payments);
+  of a receipt/payment registration. 2026-12-03 (owner): Receive Date / Pay Date are the Accounting reminder dates
+  (as in the new system, e.g. Effective Date + 75 / 80 days; an all-settled row keeps them as its Accounting date),
+  not the day the money moved, so a settled premium side's registration is dated the first day of the month its
+  receipt/payment number starts with (202611117 -> 2026-11-01); claim sides use Closed Month;
 - rows whose cash legs are all settled stay read-only historical rows;
 - rows with an unsettled leg become trackable Accounting balances with the native payment
   rules; their settled legs are marked as reconciled before import.
@@ -109,6 +112,15 @@ def _ref_month_end(ref):
     if not m:return ''
     month=f'{m.group(1)}-{m.group(2)}'
     return _month_end(month+'-01') if month<=timezone.localdate().isoformat()[:7] else ''
+
+
+def _ref_month_start(ref):
+    """Owner 2026-12-03: a settled premium side is dated the first day of the month its receipt/payment number
+    starts with. Other formats, or a month after this month, give no date."""
+    m=REF_MONTH.match(label(ref))
+    if not m:return ''
+    month=f'{m.group(1)}-{m.group(2)}'
+    return month+'-01' if month<=timezone.localdate().isoformat()[:7] else ''
 
 
 def _month_end(iso):
@@ -280,6 +292,14 @@ def converted(row, rule_cache, classes=None):
         receipt=value>0
         if not data['receiveReminder' if receipt else 'payReminder']:
             raise ValueError(('Receive Date' if receipt else 'Pay Date')+' is required for a settled '+side+' account.')
+        # Owner 2026-12-03: dated by the receipt/payment number's month (first day), not by Receive Date / Pay Date
+        # (Accounting reminder dates). A "v-..." note with closed = x keeps its own blocking warning below (owner 2026-11-27).
+        ref=data['importSettlement'][side]
+        when=_ref_month_start(ref)
+        if not when and not (label(v.get('closed')).lower()=='x' and NOTE_REF.match(ref)):
+            raise ValueError(f'The settled {side} side is dated by its receipt/payment number, which must start with its year and month '
+                             f'(e.g. 202610…) and not be after this month: {ref[:40]}.')
+        data.setdefault('premiumSettledDates',{})[side]=when
     historical=all(not value or data['importSettlement'][side] for side,value in legs)
     # Owner 2026-11-27: the Register has not closed this row (closed = x), so a note must not settle a side.
     if label(v.get('closed')).lower()=='x':
@@ -411,7 +431,7 @@ def _settle_imported(t,stamp,actor,batch_id):
             'partyType':item['partyType'],'partyName':item['partyName'],'paymentDirection':item['paymentDirection'],
             'currency':t.currency,'amount':item['amount'],'nonCash':False,'entryKind':'legacy-import',
             'batchId':f'legacy-import:{t.uid}:{no}','importBatchId':str(batch_id),
-            'paymentDate':(d.get('claimSettledDates',{}).get(side) or d['closedMonthEnd']) if claim else d['receiveReminder' if receipt else 'payReminder'],'reference':ref[:200],'note':IMPORT_NOTE,
+            'paymentDate':(d.get('claimSettledDates',{}).get(side) or d['closedMonthEnd']) if claim else (d.get('premiumSettledDates',{}).get(side) or d['receiveReminder' if receipt else 'payReminder']),'reference':ref[:200],'note':IMPORT_NOTE,
             'createdAt':stamp,'createdBy':actor['id'],'createdByName':actor['name']})
     keys=('paymentEntries','financeClaimTracking','swissAccounting','transactions')
     t.financial={key:copy.deepcopy(payload.get(key,{} if key=='swissAccounting' else [])) for key in keys}

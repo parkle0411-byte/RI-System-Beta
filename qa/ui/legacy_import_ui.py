@@ -38,8 +38,9 @@ def workbook(rows):
         z.writestr('xl/_rels/workbook.xml.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>')
         z.writestr('xl/worksheets/sheet1.xml', f'<?xml version="1.0"?><worksheet xmlns="{ns}"><sheetData>' + ''.join(lines) + '</sheetData></worksheet>')
     return out.getvalue()
-GOOD = workbook([row('UI9001', **{'Cedant Receipt No': 'CR-UI9001', 'Reinsurer Payment No.': 'RP-UI9001', 'Full-closed': 'v'}),
-                 row('UI9002', **{'Cedant Receipt No': 'CR-UI9002'})])
+# 2026-12-03: settled sides need a receipt/payment number starting with its year and month (it dates the receipt/payment)
+GOOD = workbook([row('UI9001', **{'Cedant Receipt No': '202605901', 'Reinsurer Payment No.': '202606902', 'Full-closed': 'v'}),
+                 row('UI9002', **{'Cedant Receipt No': '202605903'})])
 BAD = workbook([row('UI9101', Class='XX')])
 errors = []
 with sync_playwright() as p:

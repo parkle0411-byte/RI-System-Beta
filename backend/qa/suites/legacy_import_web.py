@@ -73,8 +73,8 @@ def workbook(rows):
     return out.getvalue()
 
 ROWS = [
-    row('QA9001', **{' Cedant Receipt No': 'CR-9001', ' Reinsurer Payment No.': 'RP-9001', 'closed': 'v', 'Full-closed': 'v'}),  # fully settled
-    row('QA9002', **{' Cedant Receipt No': 'CR-9002'}),                                                                        # cedant only
+    row('QA9001', **{' Cedant Receipt No': '202605901', ' Reinsurer Payment No.': '202606902', 'closed': 'v', 'Full-closed': 'v'}),  # fully settled
+    row('QA9002', **{' Cedant Receipt No': '202605903'}),                                                                       # cedant only
     row('QA9003', Class='GL', Reinsurer=ORD, **{"Reinsurer's Ref. No.": 'RREF-9003'}),                                          # GL, open
     row('QA9004', **{'Fac / Claim': 'Claim', 'Claim': '5000', 'Our Share Premium': '0', 'R/I Comm.': '0', 'Tax': '0',
         'Bkg.\n(Original Currency)': '0', 'Bkg. (in TWD)': '0', 'Re Dept. Bkg.\n(in TWD)': '0', 'Bkg.(%)': '0',
@@ -87,7 +87,7 @@ ROWS = [
         'Net Premium from Cedant': '-5000', 'Net Premium to Reinsurer': '-5000', 'Revenue Month': 'N/A', 'Receive Date': 'Claim',
         'Pay Date': 'Claim', 'DOL': D('2026-04-15'), 'Issue Date of Claim': D('2026-10-13')}),                                    # open claim
     row('QA9007', **{'R/I Comm.': ('ROUND(U8*0.125,0)', '1250'), 'Tax': ('U8*0.01', '100'), 'Net Premium from Cedant': '8650', 'Net Premium to Reinsurer': '6650'}),  # formula rates
-    row('F2898', **{'Fac / Claim': None, 'New / Renew': None, ' Cedant Receipt No': 'CR-2898', ' Reinsurer Payment No.': 'RP-2898'}),  # owner correction
+    row('F2898', **{'Fac / Claim': None, 'New / Renew': None, ' Cedant Receipt No': '202605904', ' Reinsurer Payment No.': '202606905'}),  # owner correction
     row('F13333'),                                                                                                             # owner exclusion
 ]
 User = get_user_model()
@@ -171,9 +171,13 @@ try:
         legs = {x['txNo']: x for x in acc['transactionRows'] if x.get('origin') == 'legacy'}
         check('Accounting has every imported leg without warnings', len(legs) == 22 and not acc['warnings'], (len(legs), acc['warnings'][:2]))
         a = legs['QA9001-T1']
-        check('settled side: receipt with Accounting Dept. Ref. and Receive Date', a['settlement'] == 'settled' and a['paid'] == 8400
-              and [(e['reference'], e['paymentDate'], e['entryKind']) for e in a['entries']] == [('CR-9001', '2026-05-10', 'legacy-import')])
-        check('settled side: payment dated Pay Date', [(e['reference'], e['paymentDate']) for e in legs['QA9001-T2']['entries']] == [('RP-9001', '2026-05-20')])
+        # 2026-12-03 (owner): Receive Date / Pay Date are the Accounting reminder dates; a settled premium side's registration is dated the
+        # first day of its number's month
+        check('settled side: receipt with Accounting Dept. Ref., dated the first day of its number\'s month (not Receive Date)', a['settlement'] == 'settled' and a['paid'] == 8400
+              and [(e['reference'], e['paymentDate'], e['entryKind']) for e in a['entries']] == [('202605901', '2026-05-01', 'legacy-import')], a['entries'])
+        check('settled side: payment dated the first day of its number\'s month (not Pay Date)', [(e['reference'], e['paymentDate']) for e in legs['QA9001-T2']['entries']] == [('202606902', '2026-06-01')])
+        check('an all-settled row keeps Receive Date / Pay Date as its Accounting reminder date', a['dueDate'] == '2026-05-10' and legs['QA9001-T2']['dueDate'] == '2026-05-20',
+              (a.get('dueDate'), legs['QA9001-T2'].get('dueDate')))
         check('display date is the Effective Date', a['accountDisplayDate'] == '2026-03-01' and a['reconciliationRef'] == 'SOA-QA9001')
         name = 'Allianz Global Corporate & Specialty SE, Hong Kong Branch'
         check('Accounting drops (Facility) for historical and open rows alike; the Legacy record keeps it (2026-11-13)',
@@ -209,7 +213,7 @@ try:
         fpost(dict(action='reverse_batch_payment', batchId=imported_bid, paymentDate='2026-11-11', note='QA',
                    cases=[dict(caseUid=str(x.uid), rowVersion=x.version)]), 409)
         bat = next(x for x in accounting_get(admin, '?view=list').json()['cashBatches'] if x['batchId'] == imported_bid)
-        check('settled-before-import registration is flagged and not reversible', bat.get('importedSettlement') and not bat['canReverse'] and bat['reference'] == 'CR-9002')
+        check('settled-before-import registration is flagged and not reversible', bat.get('importedSettlement') and not bat['canReverse'] and bat['reference'] == '202605903')
         check('settled-before-import receipt still in place', LegacyTransaction.objects.get(number='QA9002').financial['paymentEntries'] == x.financial['paymentEntries'])
         fpost(dict(action='record_transaction_payments', paymentDate='2026-11-11', reference='QA', amount=-6400,
                    allocations=[dict(**mem('QA9002-T2'), cashAmount=6400, offsetAmount=0)]), 409)
@@ -407,19 +411,26 @@ try:
         check('it blocks the import', commit(admin, p).status_code == 409
               and not LegacyTransaction.objects.filter(number__startswith='QA940').exists())
         ok = [row('QA9411', Reinsurer=ORD, closed='x', **{cr: '202611106'}),                         # open, real number
-              row('QA9412', Reinsurer=ORD, **{cr: 'v-11/25', rp: 'v-11/18'}),                       # closed blank
-              row('QA9413', Reinsurer=ORD, closed='v', **{cr: 'v-11/25'}),                           # closed
-              row('QA9414', Reinsurer=ORD, closed='x', **{cr: 'CR-1', rp: 'waived premium'}),       # other text
-              row('QA9415', Reinsurer=ORD, closed='x'),                                              # nothing entered
-              row('QA9416', Reinsurer=ORD, closed='x', **{cr: 'Rev-1', rp: 'INV-v-2'})]              # not starting with v-
+              row('QA9415', Reinsurer=ORD, closed='x')]                                              # nothing entered
         p = preview_rows(ok)
-        check('other rows keep importing: closed not x, real numbers, other text or no number',
-              not p['manifest']['warnings'] and not p['manifest']['errors'] and p['manifest']['eligible'] == 6, p['manifest'])
+        check('real numbers and rows with no number keep importing',
+              not p['manifest']['warnings'] and not p['manifest']['errors'] and p['manifest']['eligible'] == 2, p['manifest'])
+        # 2026-12-03 (owner): a settled premium side is dated by its number, so a note or other text (closed not x included) is now an error
+        dated = lambda side, ref: (f'The settled {side} side is dated by its receipt/payment number, which must start with its year and month '
+                                   f'(e.g. 202610…) and not be after this month: {ref}.')
+        p = preview_rows([row('QA9412', Reinsurer=ORD, **{cr: 'v-11/25', rp: 'v-11/18'}),                       # closed blank
+                          row('QA9413', Reinsurer=ORD, closed='v', **{cr: 'v-11/25'}),                           # closed
+                          row('QA9414', Reinsurer=ORD, closed='x', **{cr: 'CR-1', rp: 'waived premium'}),       # other text
+                          row('QA9416', Reinsurer=ORD, closed='x', **{cr: 'Rev-1', rp: 'INV-v-2'})])             # not starting with v-
+        check('notes and other text in a settled premium number column are now errors (2026-12-03)',
+              [(x['serial'], x['message']) for x in p['manifest']['errors']] == [('QA9412', dated('cedant', 'v-11/25')), ('QA9413', dated('cedant', 'v-11/25')),
+                  ('QA9414', dated('cedant', 'CR-1')), ('QA9416', dated('cedant', 'Rev-1'))] and not p['manifest']['eligible'], p['manifest'])
         p = preview_rows([row('QA9421', Reinsurer=ORD, closed='x', **{cr: '202610210'})])
         r = commit(admin, p)
         x = LegacyTransaction.objects.filter(number='QA9421').first()
         check('clearing the note imports the row with that side open', r.status_code == 200 and x and not x.historical
-              and x.data['importSettlement'] == {'cedant': '202610210', 'reinsurer': ''}, r.content[:300])
+              and x.data['importSettlement'] == {'cedant': '202610210', 'reinsurer': ''}
+              and [e['paymentDate'] for e in x.financial['paymentEntries'] if e.get('entryKind') == 'legacy-import'] == ['2026-10-01'], r.content[:300])
         # ================= 2026-11-27：匯率待定（Exchange Rate 尚未決定）的外幣列 =================
         from fxrates.models import FxRate
         from legacy.services import rate_for
@@ -434,7 +445,7 @@ try:
         sub70 = {'Sub AE': 'QA Sub AE', redept: err('ROUND(' + plain + '*0.7,0)')}
         claim_tba = {**paid, 'Reinsurer': ORD, 'Currency': 'USD', 'Exchange Rate': 'TBA', twd: err(plain), redept: err(plain), 'DOL': D('2026-11-02')}
         p = preview_rows([row('QA9501', **tba), row('QA9502', **{**tba, **sub40}),
-                          row('QA9503', **{**tba, **sub70, ' Cedant Receipt No': 'CR-9503', ' Reinsurer Payment No.': 'RP-9503'}),
+                          row('QA9503', **{**tba, **sub70, ' Cedant Receipt No': '202611950', ' Reinsurer Payment No.': '202611951'}),
                           row('QA9504', **claim_tba), row('QA9505', **{**usd, 'Exchange Rate': None, twd: None, redept: None}),
                           row('QA9506', **{**usd, 'Exchange Rate': '30', twd: '15074', redept: '15074'})])
         check('foreign rows without an exchange rate preview without errors or warnings', p['manifest']['eligible'] == 6
@@ -523,6 +534,29 @@ try:
         check('still an error: other number formats, a future month, an impossible month',
               [(x['serial'], x['message']) for x in p['manifest']['errors']] == [(s, need) for s in ('QA9611', 'QA9612', 'QA9613')]
               and p['manifest']['eligible'] == 1, p['manifest'])
+        # ================= 2026-12-03：已收付保費＝收付款號碼年月的月初（Receive Date／Pay Date 是截止日） =================
+        from django.utils import timezone as tz
+        this_month = tz.localdate().strftime('%Y%m')
+        due = {'Receive Date': D('2099-12-04'), 'Pay Date': D('2099-12-20')}   # reminder dates far in the future never date a settled side
+        p = preview_rows([row('QA9701', Reinsurer=ORD, **{**due, cr: '202611117', rp: '202612208'}),
+                          row('QA9702', Reinsurer=ORD, **{**due, cr: this_month + '001'}),
+                          row('QA9703', Reinsurer=ORD, **{**due, cr: '2026101'})])
+        check('premium numbers starting with a month up to this month preview cleanly', p['manifest']['eligible'] == 3
+              and not p['manifest']['errors'] and not p['manifest']['warnings'], p['manifest'])
+        r = commit(admin, p)
+        legs = {x['txNo']: x for x in accounting_get(admin, '?view=list').json()['transactionRows'] if x.get('txNo', '').startswith('QA970')}
+        dates = lambda no: [(e['reference'], e['paymentDate']) for e in legs[no]['entries']]
+        check('a settled premium side is dated the first day of the month its number starts with, not Receive Date / Pay Date',
+              r.status_code == 200 and dates('QA9701-T1') == [('202611117', '2026-11-01')] and dates('QA9701-T2') == [('202612208', '2026-12-01')]
+              and dates('QA9702-T1') == [(this_month + '001', tz.localdate().strftime('%Y-%m-01'))] and dates('QA9703-T1') == [('2026101', '2026-10-01')],
+              (r.content[:300], {k: dates(k) for k in legs if legs[k]['entries']}))
+        check('the open side still uses the native due date; Receive Date stays in the Register data',
+              legs['QA9702-T2']['settlement'] == 'open' and legs['QA9702-T2']['dueDate'] and LegacyTransaction.objects.get(number='QA9701').data['receiveReminder'] == '2099-12-04')
+        p = preview_rows([row('QA9711', Reinsurer=ORD, **{cr: '209912001'}), row('QA9712', Reinsurer=ORD, **{cr: '202613001'}),
+                          row('QA9713', Reinsurer=ORD, **{rp: 'RP-1'}), row('QA9714', Reinsurer=ORD, **{cr: '202610001', rp: 'paid'})])
+        check('an error: a future month, an impossible month, other text on either side',
+              [(x['serial'], x['message']) for x in p['manifest']['errors']] == [('QA9711', dated('cedant', '209912001')), ('QA9712', dated('cedant', '202613001')),
+                  ('QA9713', dated('reinsurer', 'RP-1')), ('QA9714', dated('reinsurer', 'paid'))] and not p['manifest']['eligible'], p['manifest'])
         raise Rollback()
 except Rollback:
     pass
