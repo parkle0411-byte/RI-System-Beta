@@ -116,6 +116,13 @@ def _case_state(*, case_uid, status, case_kind, row_version, columns, master_ref
     }
 
 
+def _reinsurers_error(case):
+    """2026-12-03: Reinsurers must be a list. Any other value is a validation error (400); otherwise later checks fail with a server error (500)."""
+    if isinstance(case, dict) and case.get('reinsurers') is not None and not isinstance(case['reinsurers'], list):
+        return _error(400, 'validation_failed', 'Reinsurers must be a list.', errors=['Reinsurers must be a list.'])
+    return None
+
+
 def _error(status, code, message, **extra):
     return Response({"error": code, "message": message, **extra}, status=status)
 
@@ -270,6 +277,8 @@ class CasesView(NoStoreMixin, APIView):
         body = request.data if isinstance(request.data, dict) else {}
         if isinstance(body.get("case"),dict) and body["case"].get("parentTwRef"):
             return _error(400,"workflow_required","Create endorsements through the Case workflow.")
+        if (bad := _reinsurers_error(body.get('case'))) is not None:
+            return bad
         from .oversea import enabled as oversea_enabled
         if oversea_enabled(body.get('case')):
             body['case'].pop('renewedFromTwRef', None)
@@ -407,6 +416,8 @@ class CasesView(NoStoreMixin, APIView):
         expected_version = int(version) if js_is_integer(version) else 0
         if expected_version < 1:
             return _error(400, "row_version_required", "A valid rowVersion is required.")
+        if (bad := _reinsurers_error(body.get('case'))) is not None:
+            return bad
 
         person = request.ri_principal
         actor_info = actor_from(person)

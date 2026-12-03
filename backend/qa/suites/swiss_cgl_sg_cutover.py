@@ -64,6 +64,16 @@ check('API changes draft to SG across cutover',r.status_code==200 and case.paylo
 change=copy.deepcopy(case.payload);change['policyFrom']='2026-12-31';change['policyTo']='2027-12-31'
 r=c.put('/api/cases',json.dumps({'caseUid':str(case.case_uid),'rowVersion':case.row_version,'case':change}),content_type='application/json');case.refresh_from_db()
 check('API returns draft to HK across cutover',r.status_code==200 and case.payload['reinsurers'][0]['name']==HK)
+# 2026-12-03: a Reinsurers value that is not a list is a validation error (400), never a server error (500).
+for bad in (7,1e300,True,'abc',{'k':1}):
+ q=copy.deepcopy(p);q.update(policyFrom='2027-01-01',policyTo='2028-01-01',reinsurers=bad,draftInput={'reinsurers':bad})
+ check('select_renewal_name ignores non-list Reinsurers '+repr(bad),select_renewal_name(copy.deepcopy(q))['reinsurers']==bad and not target(q))
+ r=c.post('/api/cases',json.dumps({'case':q}),content_type='application/json')
+ check('API create rejects non-list Reinsurers '+repr(bad),r.status_code==400)
+ change=copy.deepcopy(case.payload);change.update(policyFrom='2027-01-01',policyTo='2028-01-01',reinsurers=bad)
+ r=c.put('/api/cases',json.dumps({'caseUid':str(case.case_uid),'rowVersion':case.row_version,'case':change}),content_type='application/json')
+ check('API save rejects non-list Reinsurers '+repr(bad),r.status_code==400)
+case.refresh_from_db();check('rejected saves leave the draft unchanged',case.payload['reinsurers'][0]['name']==HK and case.payload['policyFrom']=='2026-12-31')
 print(f'Swiss CGL SG transition and API {len(checks)}/{len(checks)} passed')
 from cases.workflow import build_endorsement_payload
 from cases.calc.payment_terms import build_payment_schedule

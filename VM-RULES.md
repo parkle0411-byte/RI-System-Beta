@@ -610,6 +610,7 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 
 | 日期 | 項目 | 備份 | 回復映像標籤 | 驗證摘要 |
 |---|---|---|---|---|
+| 12-03 17:36 | 案件存檔：Reinsurers 不是清單時回 400（原本 Swiss CGL SG 與 Oversea 會 500；存檔入口統一檢查，只換後端 views.py／swiss_cgl.py／oversea.py＋兩個測試組，無 migration；回復：`~/RI System/vmopt-1203-work/fix500/rollback.sh 20261203_173621`） | `backups/reinsurers_list_20261203_173621/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-reinsurers-list-20261203_173621` | API 全部 165 套件通過、0 Traceback（cases_api 82、swiss_cgl_sg_cutover 25、oversea_business 99）；新測試在舊程式上失敗；完整畫面回歸 714 PASS、0 FAIL；正式資料副本上 CGL QS／Property QS／Property XOL／Oversea 新增與修改送錯誤格式全部回 400、正確存檔照常；部署不改資料 |
 | 12-03 | Swiss CGL HK／SG 名稱依 2027-01-01 生效日切換；收付對象分開 | `backups/swiss_cgl_sg_20261203_141020` | `ri-backend:before-swiss-cgl-sg-20261203_141020`／`ri-frontend:before-swiss-cgl-sg-20261203_141020` | 候選版 165 組 API、完整畫面及 SG 專項；無 migration、不批次改寫資料 |
 | 12-03 11:24 | 使用者回饋層（送出中按鈕、白話錯誤訊息、視窗 × 未儲存提醒、載入失敗 Retry、記住篩選與排序、TW Ref 複製鈕、取消審核影響確認；只換前端，無 migration、不改資料；回復：`~/RI System/feedback-work/rollback.sh 20261203_112413`） | `backups/feedback_20261203_112413/`（部署前 DB 及被覆蓋原始碼） | `ri-frontend:before-feedback-20261203_112413` | 候選映像 `ri-frontend:feedback-candidate`（048feb643d9e）與後端 `ri-backend:local`；全部畫面測試 0 項失敗、711 項 PASS（含新增 FB 27 項、L 37/37、Facility 帳務審核 18 項）；首輪全跑抓到 Esc 誤攔下拉與取消審核多一步確認使 B／K／L／Facility 測試失敗，已改為只攔 ×、更新 Facility 測試後重跑全過；後端映像未改故未跑 API 測試組；部署後前端容器為測過映像、後端未動、80／8080 回 200、/health/ 回 401、原始碼與建置內容逐檔一致 |
 | 12-03 10:27 | 舊資料未結案理賠：已收付方無 Closed Month 時用收付編號年月月底（只換後端 importer.py＋測試，無 migration；回復：`~/RI System/legacy-claim-refdate-work/rollback.sh 20261203_102743`） | `backups/legacy_claim_refdate_20261203_102743/`（部署前 DB 及被覆蓋原始碼） | `ri-backend:before-legacy-claim-refdate-20261203_102743` | API 全部 164 套件通過（legacy_import_web 111、legacy_finance 247、legacy_auw_howden 9）；新測試在舊程式上失敗；畫面 A＋L 99 PASS、0 FAIL；部署不改資料 |
@@ -741,6 +742,8 @@ B＝單期為保單生效日、分期為各期 Payment Base Date；C／R＝該�
 - **資料清理（2026-12-02 第七次，業主要求）**：清空舊資料：交易 378 筆（全部是匯入的已確認列，沒有網頁新增的批單／理賠，也沒有有條件更正過的列）、上傳內部標記 1 筆（Excel 未保留）、MDM Insured 全部 294 筆（新系統目前沒有案子，沒有任何 Insured 被使用）、Legacy 操作紀錄 2 筆（保護暫時移除後原樣補回）；沒有 Finance 審核批次，62 筆匯入時已收付的登錄隨交易刪除。Legacy 原因設定 4 筆保留。先在正式資料副本演練通過。備份 `backups/legacy_clear_20261202_152433`；腳本 `~/RI System/legacy-clear-20261202/`。
 
 ## 近期變更
+
+- 2026-12-03：案件存檔（新增／修改）時 Reinsurers 不是清單一律回 400「Reinsurers must be a list.」，不再出現伺服器錯誤（例行 Debug 發現，業主 12-03 選「存檔入口統一檢查」，17:36 部署）。
 
 - 2026-12-03：使用者回饋層（送出中按鈕、白話錯誤、視窗 × 未儲存提醒、載入失敗 Retry、記住篩選與排序、TW Ref 複製鈕、取消審核影響確認；業主決定，11:24 部署）；詳情見 §10 之後的「使用者回饋層」條。
 - 2026-12-03：舊資料匯入——未結案理賠已收付方沒有 Closed Month 時，收付日期用收付編號開頭年月的月底（業主 12-02 決定，10:27 部署）；詳情見 §17.1。

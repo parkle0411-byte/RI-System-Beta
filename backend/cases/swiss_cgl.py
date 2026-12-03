@@ -6,6 +6,12 @@ SWISS_SINGAPORE_NAME = 'Swiss Re Asia Pte. Ltd. (Facility)'
 SWISS_NAMES = (SWISS_NAME, SWISS_SINGAPORE_NAME)
 
 
+def _rows(data):
+    """2026-12-03: a Reinsurers value that is not a list is left for validation to reject (it was a server error)."""
+    rows = data.get('reinsurers')
+    return rows if isinstance(rows, list) else []
+
+
 def name_for_policy_date(value):
     """A complete policy date chooses the appropriate contracting reinsurer."""
     from datetime import date
@@ -26,7 +32,7 @@ def select_renewal_name(payload):
     for data in (payload, payload.get('draftInput')):
         if not isinstance(data, dict):
             continue
-        for row in data.get('reinsurers') or []:
+        for row in _rows(data):
             if isinstance(row, dict) and normalized(row.get('name')) in {normalized(n) for n in SWISS_NAMES}:
                 row['name'] = selected
     return payload
@@ -40,7 +46,7 @@ def target(payload, name=None):
     if str(payload.get('classOfBusiness') or '').strip().casefold() != 'commercial general liability':
         return False
     normalized = lambda value: ' '.join(str(value or '').split()).casefold()
-    names = [name] if name is not None else [r.get('name') for r in payload.get('reinsurers') or [] if isinstance(r, dict)]
+    names = [name] if name is not None else [r.get('name') for r in _rows(payload) if isinstance(r, dict)]
     return any(normalized(value) in {normalized(n) for n in SWISS_NAMES} for value in names)
 
 
@@ -57,7 +63,7 @@ def apply_schedule(payload, items, now):
         else:
             base = item['baseDate']
         xol = str(payload.get('reinsuranceStructure') or '').upper() == 'XOL'
-        names = [r.get('name') for r in payload.get('reinsurers') or [] if isinstance(r, dict) and str(r.get('name') or '').strip()]
+        names = [r.get('name') for r in _rows(payload) if isinstance(r, dict) and str(r.get('name') or '').strip()]
         pure_swiss = bool(names) and all(target(payload, name) for name in names)
         if swiss or (item['partyType'] == 'cedant' and (not xol or pure_swiss)):
             anchor = month_end_date(base) if swiss else base

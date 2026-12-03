@@ -71,6 +71,9 @@ try:
   check('USD brokerage excess precision rejected',bool(normalize_draft(fixture(currency='USD',reinsurers=[dict(name='Oversea QA Broker',sharePct=25,brokerageAmount=1.111)]))['errors']))
   for actual in ['2026-02-30','bad-date']:
    check('invalid actual date rejected '+actual,bool(normalize_draft(fixture(receiptPaymentDate=actual))['errors']))
+  for bad in [7,1e300,True,'abc',{'k':1}]:   # 2026-12-03: a non-list Reinsurers value is a validation error (400), never a server error (500)
+   check('non-list Reinsurers rejected '+repr(bad),bool(normalize_draft(fixture(reinsurers=bad))['errors']))
+   r=call(sales,'/api/cases',{'case':fixture(ownerPersonnelId=person.pk,ae=person.name,reinsurers=bad)});check('API rejects non-list Reinsurers '+repr(bad),r.status_code==400,r.content[:600])
   for field in ['originalInsured','originalInsuredCn','policyFrom','policyTo','ae']:
    incomplete=fixture(ownerPersonnelId=person.pk,**{field:''})
    normalized=normalize_draft(incomplete);check('incomplete Draft remains savable '+field,not normalized['errors'])
