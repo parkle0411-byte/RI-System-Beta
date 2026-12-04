@@ -104,19 +104,10 @@ def corrected_values(row):
 REF_MONTH=re.compile(r'^(20\d{2})(0[1-9]|1[0-2])\d')   # e.g. 202610211: receipt/payment numbers start with their year and month
 
 
-def _ref_month_end(ref):
-    """Owner 2026-12-02: a claim side settled before import without a Closed Month (the claim is still open,
-    e.g. received from the reinsurer but not yet paid to the Cedant) is dated the last day of the month its
-    receipt/payment number starts with. Other formats, or a month after this month, give no date."""
-    m=REF_MONTH.match(label(ref))
-    if not m:return ''
-    month=f'{m.group(1)}-{m.group(2)}'
-    return _month_end(month+'-01') if month<=timezone.localdate().isoformat()[:7] else ''
-
-
 def _ref_month_start(ref):
-    """Owner 2026-12-03: a settled premium side is dated the first day of the month its receipt/payment number
-    starts with. Other formats, or a month after this month, give no date."""
+    """Owner 2026-12-03: a settled premium side, and a claim side settled without a Closed Month (the claim is still
+    open, e.g. received from the reinsurer but not yet paid to the Cedant), is dated the first day of the month its
+    receipt/payment number starts with (202610211 -> 2026-10-01). Other formats, or a month after this month, give no date."""
     m=REF_MONTH.match(label(ref))
     if not m:return ''
     month=f'{m.group(1)}-{m.group(2)}'
@@ -284,7 +275,7 @@ def converted(row, rule_cache, classes=None):
     for side,value in legs:
         if not value or not data['importSettlement'][side]:continue
         if claim:
-            when=data['closedMonthEnd'] or _ref_month_end(data['importSettlement'][side])
+            when=data['closedMonthEnd'] or _ref_month_start(data['importSettlement'][side])
             if not when:raise ValueError('Closed Month is required for a settled claim account '
                                          '(or a receipt/payment number starting with its year and month, e.g. 202610…).')
             data.setdefault('claimSettledDates',{})[side]=when

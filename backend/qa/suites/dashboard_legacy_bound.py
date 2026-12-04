@@ -76,4 +76,17 @@ for n, (endo, eff, exp) in enumerate([('E-01', '2026-06-01', '2027-05-31'), (' e
     O.filter(number=f'DLB-{n:03d}').update(data={**O.get(number=f'DLB-{n:03d}').data, 'endorsementNo': endo, 'expiryDate': exp})
 ends = sorted(x['expiry'] for x in dashboard_inputs()['endorsements'] if x['expiry'] in ('2027-05-31', '2025-04-30'))
 check('one legacy endorsement = policy + Endorsement No. + Effective Date (reinsurer shares count once)', ends == ['2025-04-30', '2027-05-31', '2027-05-31'], ends)
+# ---- 2026-12-03 owner: the Brokerage trend counts the Re Dept. Bkg. (AE) share only; a Sub AE's share is left out ----
+def make_income(n, snapshot):
+    row = make(n, month='2026-02', statement=f'POL-AE{n}')
+    O.filter(pk=row.pk).update(fx_snapshot=snapshot)
+make_income(40, dict(rate=1, incomeTwd=1000, aeIncomeTwd=400, subAeIncomeTwd=600, people=[dict(name='A', income=400), dict(name='B', income=600)]))   # imported, 40/60
+make_income(41, dict(rate=1, incomeTwd=500, aeIncomeTwd=500, subAeIncomeTwd=0, people=[dict(name='A', income=500)]))                                  # no Sub AE
+make_income(42, dict(rate=1, incomeTwd=1000, people=[dict(name='A', income=300), dict(name='B', income=700)]))                                          # no aeIncomeTwd: first person is the AE
+feb = sum(x['incomeTwd'] for x in dashboard_inputs()['trend'] if x['month'] == '2026-02')
+check('Dashboard legacy Brokerage adds the AE share only (Re Dept. Bkg.), not the Sub AE share', feb == 400 + 500 + 300, feb)
+closed = [dict(year_month='2026-03', rows=[dict(id='legacy:u1:0', caseId='legacy:u1', income=400, classCode='PD'), dict(id='legacy:u1:1', caseId='legacy:u1', income=600, classCode='PD'),
+                                          dict(id='legacy:u2:A1:old:0', caseId='legacy:u2', income=-100, classCode='PD'), dict(id='legacy:u2:A1:old:1', caseId='legacy:u2', income=-50, classCode='PD')])]
+mar = build_dashboard([], [], [], now, closed_reports=closed, legacy={'policies': [], 'trend': [], 'outstanding': [], 'bound': []})['brokerage']['current'][2]
+check('a closed month leaves out the legacy Sub AE rows as well (AE rows 400 - 100)', mar == 300, mar)
 print(f'{len(checks)}/{len(checks)} legacy bound-count checks passed')

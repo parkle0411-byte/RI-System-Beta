@@ -18,6 +18,8 @@
   passed. One endorsement = policy (as above) + Endorsement No. + Effective Date, so the
   reinsurers' shares of one endorsement count once.
 
+- 2026-12-03 owner: the Brokerage trend counts only the Re Dept. Bkg. (in TWD) share (AE); a Sub AE's share is left out.
+
 Read-only: nothing here writes legacy or Case data.
 
 2026-11-24 owner: the inputs are cached by the legacy and FX change fingerprints and the Taipei date (same
@@ -36,6 +38,15 @@ CLASS_NAMES = {'PD': 'Property', 'GL': 'Commercial General Liability'}
 def _taipei_day(stamp):
     from cases.calc.swiss_facility import local_date
     return local_date(stamp.isoformat()) if stamp else ''
+
+
+def _re_dept_income(fx):
+    """Owner 2026-12-03: the Dashboard's legacy Brokerage is the Re Dept. Bkg. (in TWD) column, i.e. the AE's share;
+    the Sub AE's share (rows with a 40% / 70% split) is not counted. Rows without a split have the same figure in both."""
+    value = fx.get('aeIncomeTwd')
+    if value is None and fx.get('people'):
+        value = (fx['people'][0] or {}).get('income')   # the first person is the AE (a native row has no aeIncomeTwd)
+    return fx.get('incomeTwd') if value is None else value
 
 
 def _policy_key(data, reference):
@@ -126,10 +137,10 @@ def _compute_inputs():
             from .production import recognized_performance
             fx = recognized_performance(t) or {}
             class_name = d.get('classOfBusiness') or CLASS_NAMES.get(str(d.get('classCode') or ''), 'Property')
-            trend.append({'month': t.revenue_month, 'incomeTwd': fx.get('incomeTwd'), 'className': class_name})
+            trend.append({'month': t.revenue_month, 'incomeTwd': _re_dept_income(fx), 'className': class_name})
             # 2026-12-02: a correction of recognized figures counts in its correction month (new minus previous).
             for adj in d.get('productionAdjustments') or []:
-                new, old = (adj.get('new') or {}).get('incomeTwd'), (adj.get('old') or {}).get('incomeTwd')
+                new, old = _re_dept_income(adj.get('new') or {}), _re_dept_income(adj.get('old') or {})
                 if new is not None and old is not None:
                     trend.append({'month': adj['month'], 'incomeTwd': new - old, 'className': class_name})
     outstanding = []

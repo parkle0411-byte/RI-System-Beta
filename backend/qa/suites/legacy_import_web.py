@@ -507,7 +507,7 @@ try:
               ('QA9521', split), ('QA9522', 'The Re Dept. Bkg. (in TWD) formula takes a share but there is no Sub AE.'),
               ('QA9523', 'Revenue Month is required while the Exchange Rate is not set.'), ('QA9524', split)]
               and commit(admin, p).status_code == 409, p['manifest'])
-        # ================= 2026-12-02：未結案理賠已向再保人收款、未付 Cedant，沒有 Closed Month → 用收款編號年月的月底 =================
+        # ================= 2026-12-02：未結案理賠已向再保人收款、未付 Cedant，沒有 Closed Month → 用收款編號年月的月初 =================
         half = {**paid, ' Cedant Payment No': None, ' Reinsurer Receipt No': None, 'Closed Month': None, 'closed': 'x',
                 'DOL': D('2026-08-02'), 'Issue Date of Claim': D('2026-10-13')}
         rr, rpn = ' Reinsurer Receipt No', ' Reinsurer Payment No.'
@@ -520,8 +520,8 @@ try:
         h = {x.number: x for x in LegacyTransaction.objects.filter(number__in=['QA9601', 'QA9602', 'QA9603'])}
         legs = {x['txNo']: x for x in accounting_get(admin, '?view=list').json()['transactionRows'] if x.get('txNo', '').startswith('QA960')}
         dates = lambda s: [(e['reference'], e['paymentDate']) for e in legs[s + '-C1-T1']['entries']]
-        check('the reinsurer receipt is dated the last day of the month its number starts with; Closed Month still wins when given',
-              r.status_code == 200 and dates('QA9601') == [('202610211', '2026-10-31')] and dates('QA9602') == [('202611208', '2026-11-30')]
+        check('the reinsurer receipt is dated the first day of the month its number starts with; Closed Month still wins when given',
+              r.status_code == 200 and dates('QA9601') == [('202610211', '2026-10-01')] and dates('QA9602') == [('202611208', '2026-11-01')]
               and dates('QA9603') == [('202610211', '2026-07-31')], (r.content[:300], dates('QA9601') if 'QA9601-C1-T1' in legs else legs.keys()))
         check('the reinsurer side is settled and the Cedant side stays open to pay', all(not x.historical for x in h.values())
               and legs['QA9601-C1-T1']['settlement'] == 'settled' and legs['QA9601-C1-T2']['settlement'] == 'open'

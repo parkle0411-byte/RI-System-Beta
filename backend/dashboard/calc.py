@@ -230,6 +230,13 @@ def _previous_months(current_month, count):
     return list(reversed(result))
 
 
+def _legacy_sub_ae_row(row):
+    """Owner 2026-12-03: the Dashboard counts a legacy row's AE share only (Re Dept. Bkg.). A frozen Production row
+    id ends with the person's position (:0 AE, :1 Sub AE), so the Sub AE rows are left out of closed months too."""
+    last = str(row.get('id') or '').rsplit(':', 1)[-1]
+    return last.isdigit() and last != '0'
+
+
 def _insights(extras_inputs):
     """趨勢圖與統計卡的補充資料（2026-11-25）：全部由 build_dashboard 已算好的資料整理，不改任何既有數字。
       - brokerage.prior2：前前年每月佣金（與 prior、current 同一套規則；已結算月份用 Production 關帳數字）
@@ -586,14 +593,14 @@ def build_dashboard(case_rows, target_rows, fx_rows, now=None, *, tz=timezone.ut
             closed_months.add(report_month)
             monthly[report_month] = sum(number_or_zero(row.get('income')) for row in report.get('rows', [])
                                         if str(row.get('caseId')) in visible_ids
-                                        or (legacy is not None and str(row.get('caseId') or '').startswith('legacy:')))
+                                        or (legacy is not None and str(row.get('caseId') or '').startswith('legacy:') and not _legacy_sub_ae_row(row)))
             if extras is not None:
                 class_monthly[report_month] = {}
                 for row in report.get('rows', []):
                     case_key = str(row.get('caseId') or '')
                     if case_key in visible_ids:
                         add_class(report_month, class_of_case.get(case_key) or OTHER, number_or_zero(row.get('income')))
-                    elif legacy is not None and case_key.startswith('legacy:'):
+                    elif legacy is not None and case_key.startswith('legacy:') and not _legacy_sub_ae_row(row):
                         add_class(report_month, LEGACY_CLASS_CODES.get(str(row.get('classCode') or '').upper()) or OTHER, number_or_zero(row.get('income')))
 
     targets_annual, targets_monthly = None, {}
